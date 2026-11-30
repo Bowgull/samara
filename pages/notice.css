@@ -107,3 +107,14 @@ html,body{background:transparent!important;overflow:hidden;height:100%;margin:0}
 .nt.small .key{height:30px;min-height:30px}
 .nt.small .count{position:static}
 .nt.small .drain{bottom:0;height:3px;background:#C98C14;border-radius:0}
+
+/* Sheet 125: the TV's controls, under the parchment: where it is (a gold bar between two times) and its keys */
+.nt .tvbar{display:flex;align-items:center;gap:8px;margin:10px 2px 0;font:700 12px/1 Figtree,sans-serif;font-variant-numeric:tabular-nums;color:#F7EBCF;text-shadow:0 1px 0 #000}
+.nt .tvtrack{flex:1;height:8px;border-radius:4px;background:#120A05;box-shadow:inset 0 2px 0 rgba(0,0,0,.6);overflow:hidden}
+.nt .tvtrack i{display:block;height:100%;border-radius:4px;background:linear-gradient(#FFE096,#FFC43C 60%,#C98C14)}
+.nt .tvkeys{display:flex;gap:6px;margin-top:10px}
+.nt .tvk{display:flex;align-items:center;gap:3px;padding-left:9px;padding-right:9px;min-width:0;fill:currentColor}
+.nt .tvk .gl{display:flex;gap:3px}
+.nt .tvk .gl svg{display:block}
+.nt .tvk .tvn{font:800 11px/1 Figtree,sans-serif}
+.nt .tvrem{margin-left:auto}

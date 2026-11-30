@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { lookup } from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
+import { connect as netConnect } from 'node:net';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 
 export interface CastTv { name: string; host: string; port: number }
@@ -115,8 +116,11 @@ export class CastSession extends EventEmitter {
   private transport = '';
   private sessionId = '';
   mediaId = 0;
-  /** Where the video is, in seconds, as the TV last said. */
+  /** Where the video is, in seconds, as the TV last said; how long it is (0 when live or not said). */
   at = 0;
+  len = 0;
+  /** The TV's volume, 0..1, as its Cast receiver last said (-1 before it has). */
+  level = -1;
   playing = false;
   readonly tv: CastTv;
   constructor(tv: CastTv) { super(); this.tv = tv; }
@@ -146,11 +150,17 @@ export class CastSession extends EventEmitter {
         const st = (Array.isArray(d.status) ? d.status[0] : null) as Record<string, unknown> | null;
         if (st) {
           if (Number.isFinite(st.currentTime)) this.at = Number(st.currentTime);
+          const dur = Number((st.media as Record<string, unknown> | undefined)?.duration);
+          if (Number.isFinite(dur) && dur > 0) this.len = dur;
           if (st.mediaSessionId) this.mediaId = Number(st.mediaSessionId);
           this.playing = st.playerState === 'PLAYING' || st.playerState === 'BUFFERING';
           if (st.playerState === 'IDLE' && st.idleReason === 'FINISHED') this.emit('ended');
           this.emit('status', st);
         }
+      }
+      if (m.ns === NS.recv && d.type === 'RECEIVER_STATUS') {
+        const lv = Number(((d.status as Record<string, unknown> | undefined)?.volume as Record<string, unknown> | undefined)?.level);
+        if (Number.isFinite(lv)) this.level = lv;
       }
       if (m.ns !== NS.beat && m.ns !== NS.conn && m.ns !== NS.media && m.ns !== NS.recv) this.emit('app', m.ns, d);
       const id = Number(d.requestId);
@@ -192,6 +202,14 @@ export class CastSession extends EventEmitter {
     try { await this.ask(this.transport, NS.media, { type: 'GET_STATUS', mediaSessionId: this.mediaId }, 4000); } catch { /* the last known */ }
     return this.at;
   }
+  /** Sheet 125: jump to a point, in seconds (the panel's 10-second keys). */
+  seek(at: number): void { if (this.mediaId) { this.at = Math.max(0, this.len ? Math.min(at, this.len) : at); this.send(this.transport, NS.media, { type: 'SEEK', mediaSessionId: this.mediaId, currentTime: this.at, requestId: this.seq++ }); } }
+  /** Sheet 125: the TV's volume up or down a step (the receiver's own level, 0..1). */
+  volume(step: number): void {
+    const now = this.level < 0 ? 0.3 : this.level;
+    this.level = Math.max(0, Math.min(1, Math.round((now + step) * 100) / 100));
+    this.send('receiver-0', NS.recv, { type: 'SET_VOLUME', volume: { level: this.level }, requestId: this.seq++ });
+  }
   pause(): void { if (this.mediaId) this.send(this.transport, NS.media, { type: 'PAUSE', mediaSessionId: this.mediaId, requestId: this.seq++ }); }
   play(): void { if (this.mediaId) this.send(this.transport, NS.media, { type: 'PLAY', mediaSessionId: this.mediaId, requestId: this.seq++ }); }
   /** Stop the player on the TV and let go of it. */
@@ -201,4 +219,19 @@ export class CastSession extends EventEmitter {
   }
   private stopBeat(): void { if (this.beat) clearInterval(this.beat); this.beat = null; }
   close(): void { this.stopBeat(); try { this.sock?.destroy(); } catch { /* gone */ } this.sock = null; }
+}
+
+/**
+ * Sheet 125: is the TV answering at an address Samara already knows (a TCP connect, nothing sent)? Tried before the
+ * network search, which takes seconds; an address that went stale (a new one from the router) just falls through to it.
+ */
+export function reachable(host: string, port: number, ms = 900): Promise<boolean> {
+  return new Promise((res) => {
+    if (!host) { res(false); return; }
+    const s = netConnect({ host, port });
+    const done = (ok: boolean) => { clearTimeout(t); s.removeAllListeners(); s.destroy(); res(ok); };
+    const t = setTimeout(() => done(false), ms);
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
 }

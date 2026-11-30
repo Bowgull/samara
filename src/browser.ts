@@ -38,6 +38,12 @@ import { trouble } from './flight.ts';
 /** How many trouble pictures are kept (the newest). */
 export const TROUBLE_KEEP = 12;
 import { CastSession, DEFAULT_PLAYER, airplayNames, findRemoteTvs, findTvs } from './tv.ts';
+import type { CastTv } from './tv.ts';
+import type { RemoteLink } from './tvremote.ts';
+import type { TvRemoteWin, RemoteAct } from './tvremotewin.ts';
+import type { TvTabWin } from './tvtabwin.ts';
+import type { TvNowPlaying } from './tvnowplaying.ts';
+import type { TvCtl } from './notices.ts';
 import { KEY, ensureCert, remote, startPairing, type TvTarget } from './tvremote.ts';
 import { PAGE_VIDEO_JS, PAUSE_PAGE_JS, YOUTUBE_APP, YOUTUBE_NS, copyProtected, plainMedia, seekPageJs, tvAppLink, tvSteps, twitchMedia, twitchOf, youTubeId, youTubeOnTv, type TvAppLink } from './tvmedia.ts';
 import { addressFor, engineHome, guessesUrl, parseGuesses, searchFor, setSearch, type Engine } from './address.ts';
@@ -161,10 +167,9 @@ export function darkSource(): string | null {
   return darkSrc;
 }
 
-/** Sites with video, for the TV icon (sheet 99): the same list as the frame's VIDEO_SITE (browser.js). */
-export const TV_VIDEO_SITE = /(^|\.)(youtube\.com|youtu\.be|twitch\.tv|crunchyroll\.com|netflix\.com|primevideo\.com|amazon\.(com|ca)|disneyplus\.com|vimeo\.com|kick\.com|max\.com|crave\.ca|stremio\.com)$/i;
 export interface BrowserOptions { origin: string; preloadPath: string; stateDir: string; tabPreloadPath: string; settingsPreloadPath: string; thingsPreloadPath: string; /** tests only */ testLocal?: boolean;
   /** tests only (sheet 99): a pretend TV's remote service instead of finding his on the network */ tvAt?: { host: string; port: number; pairPort: number; name: string };
+  /** tests only (sheet 125): a pretend TV screen instead of finding the AirPlay screen */ tvScreen?: () => Electron.Display | null;
   /** Where the mockups' git repo is (sheet 47). Found from the Shell's own folder; a test gives its own. */ repoDir?: string;
   /** 2026-10-22, the Mac: no sibling repo beside Samara, but the MOCKUPS trail is on for other repos' pages and live
    *  pages (the Mac's Claude sessions, through mockupdoor.ts). Only when git is really there (macmain checks). */
@@ -253,6 +258,8 @@ export interface Tab {
   shown?: boolean;
   /** Sheet 40 B (2026-10-20): a still of the video, taken as it went to the pop-out, for the page left behind. */
   lentShot?: string;
+  /** Sheet 125: lent to the TV (tvtabwin.ts), not the pop-out. */
+  lentTv?: boolean;
   /** Sheet 47: a mockup Claude opened, one tab per sheet: which sheet, the commit it shows, and its picture (key). */
   /** `at`: when it last arrived (newest on top); `unseen`: arrived and not looked at yet (a soft glow until he does). */
   mock?: { sheet: string; commit: string; key: string; at?: number; unseen?: boolean };
@@ -2010,20 +2017,29 @@ export class SamaraBrowser {
   /** Stremio's engine on this Mac (a test points it at a stand-in). */
   stremioApi = 'http://127.0.0.1:11470';
 
-  // ------------------------------------------------------------------ sheet 89, the TV
-  /** What is on his TV now: one video (Google Cast) or this window (AirPlay, as a second screen). */
-  tv: { kind: 'video' | 'window' | 'app'; tab: number; name: string; title: string; site: string; cast?: CastSession; back?: Electron.Rectangle; win?: BrowserWindow; app?: string } | null = null;
-  /** The TV ask in the band: setting yeet up as a second screen (once), what is playing there, the code to link
-   *  Samara (sheet 99, the very first send), or the TV that did not wake. */
-  tvAsk: 'setup' | 'playing' | 'link' | 'asleep' | null = null;
-  /** Sheet 99: how far a send has got (0 started, 1 waking the TV, 2 opening the app), for the TV icon's fill. */
+  // ------------------------------------------------------------------ sheet 89, the TV (sheet 125: the couch hand-off)
+  /** What is on the TV now: one video (Google Cast), the TV's own app (its remote service), or this window (AirPlay). */
+  tv: { kind: 'video' | 'window' | 'app'; tab: number; name: string; title: string; site: string; cast?: CastSession; tabWin?: TvTabWin; app?: string } | null = null;
+  /** The TV's notice (sheet 125: every TV ask is one carved-wood notice hung from the TV icon): setting yeet up as a
+   *  second screen (once), what is playing there, Stop's "TV home or off", the code to link Samara, or the TV that did
+   *  not wake. */
+  tvAsk: 'setup' | 'playing' | 'stopask' | 'link' | 'asleep' | null = null;
+  /** Sheet 99: how far a send has got (0 finding, 1 waking / found, 2 opening), for the TV icon's fill. Sheet 125: every
+   *  way fills it, and a click while it is set does nothing (three sends in two seconds were seen, 2026-11-30). */
   tvStep: number | null = null;
+  tvBusy = false;
   tvLinkErr = '';
   tvName = 'your TV';
-  // ---- sheet 99: the TV's own apps, through Google TV's remote service (tvremote.ts)
-  get tvFile(): string { return path.join(this.o.stateDir, 'tv-remote.json'); }
   tvPair: { finish: (code: string) => Promise<void>; close: () => void } | null = null;
   tvPending: { tab: number; a: TvAppLink; at: number } | null = null;
+  tvTick: NodeJS.Timeout | null = null;
+  /** Sheet 125: while something plays on the TV it is the Mac's Now Playing, so F7, F8 and F9 steer it. Mac only. */
+  tvNow: TvNowPlaying | null = null;
+  // ---- sheet 125: the remote window, and its link to the TV kept open while it is up
+  tvRemote: TvRemoteWin | null = null;
+  tvLink: RemoteLink | null = null;
+  tvLinkTo = '';
+  get tvFile(): string { return path.join(this.o.stateDir, 'tv-remote.json'); }
 
   // ------------------------------------------------------------------ the soft fade between pages (2026-10-12)
   /**
@@ -2460,19 +2476,30 @@ export interface SamaraBrowser {
   stremioHashes(): Promise<string[]>;
   stremioMoved(tab: Tab, url: string): void;
   tvState(): Record<string, unknown> | null;
-  tvCfg(): { host: string; name: string; linked: boolean; answer: boolean; pause: boolean; };
+  tvCfg(): { host: string; name: string; linked: boolean; answer: boolean; pause: boolean; castHost: string; castPort: number };
   saveTvCfg(c: ReturnType<SamaraBrowser["tvCfg"]>): void;
   tvTarget(host: string): TvTarget;
-  tvFind(): Promise<{ host: string; name: string; } | null>;
+  tvFind(): Promise<{ host: string; name: string } | null>;
+  tvFindCast(): Promise<CastTv | null>;
   tvRemoteRun(steps: Parameters<typeof remote>[1]): Promise<void>;
   setTvStep(n: number | null): void;
   tvSend(t: Tab): Promise<void>;
+  tvGuard(f: () => Promise<void>): Promise<void>;
+  tvSendNow(t: Tab): Promise<void>;
   tvCode(code: string): Promise<void>;
   tvOpen(tabId: number, a: TvAppLink): Promise<void>;
   tvVideo(t: Tab): Promise<void>;
   tvWindow(t: Tab): Promise<void>;
   tvAct(act: string): Promise<void>;
-  tvOff(bringBack: boolean): Promise<void>;
+  tvOff(bringBack: boolean, after?: 'home' | 'off'): Promise<void>;
+  tvNowSync(): void;
+  tvCtl(): TvCtl | undefined;
+  tvCtlRefresh(): void;
+  tvKey(k: number): void;
+  tvRemoteOpen(): void;
+  tvRemoteAct(a: RemoteAct): void;
+  tvRemoteSync(): void;
+  tvControl(what: string): Promise<void>;
   raiseTray(): void;
   placeTray(): void;
   open(url?: string): void;

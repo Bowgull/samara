@@ -44,7 +44,7 @@ function report() {
   if (!pushed) baseMargin = parseFloat(getComputedStyle(page).marginTop) || 0;
   const natural = r0.top - pushed;
   let need = 0;
-  for (const id of ['sharechip', 'vaultchip', 'tvchip']) { const x = el(id); if (x && !x.hidden) need = Math.max(need, Math.ceil(x.getBoundingClientRect().bottom + 8 - natural)); }
+  for (const id of ['sharechip', 'vaultchip']) { const x = el(id); if (x && !x.hidden) need = Math.max(need, Math.ceil(x.getBoundingClientRect().bottom + 8 - natural)); }
   if (need !== pushed) { pushed = need; page.style.marginTop = need ? (baseMargin + need) + 'px' : ''; }
   const r = page.getBoundingClientRect();
   // All four sides now: the page sits inside the carved recess, with wood on every side of it.
@@ -679,13 +679,6 @@ window.samara?.onBrowserFrozen?.((src) => {
 el('drawerkey').addEventListener('click', () => (drawerOpen ? closeDrawer() : openDrawer()));
 
 let newSeen = 0;
-// Sheet 121 (6), 2026-11-20: a gold speaker on the folded tab handle while any tab here plays sound. Only the
-// mark: the handle itself does not change.
-function paintSoundMark() {
-  if (SOLO || FLOAT) return;
-  const on = state.tabs.some((t) => t.audible && !t.muted);
-  el('sndmark').hidden = !on;
-}
 function newTabsArrived(n) {
   if (SOLO) return;
   const tag = el('newn');
@@ -745,6 +738,21 @@ function tap(pitch = 1) {
     const g = audio.createGain(); g.gain.setValueAtTime(0.35, now);
     src.connect(f).connect(g).connect(audio.destination);
     src.start(now);
+  } catch { /* no sound, no harm */ }
+}
+// Sheet 125: one quiet chime as the TV starts playing, the notices' own two bell notes, only with the sounds on. The
+// one sound outside sheet 124's "only needs you" rule.
+function tvChime() {
+  if (!state.sounds || FLOAT || SOLO) return;
+  try {
+    audio ??= new AudioContext();
+    const now = audio.currentTime;
+    for (const [f, at] of [[880, 0], [1318.5, 0.11]]) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, now + at); g.gain.linearRampToValueAtTime(0.12, now + at + 0.012); g.gain.exponentialRampToValueAtTime(0.0008, now + at + 0.55);
+      o.connect(g).connect(audio.destination); o.start(now + at); o.stop(now + at + 0.6);
+    }
   } catch { /* no sound, no harm */ }
 }
 el('crashreload').addEventListener('click', () => window.samara?.browserAct?.('reload'));
@@ -1216,7 +1224,8 @@ function paintTabs() {
   const pinned = live.filter((t) => t.pinned);
   const today = live.filter((t) => !t.pinned).reverse();
   const rowFor = (t, sec) => {
-    const sig = JSON.stringify([t.id === state.active, t.crashed, t.asleep, t.loading, t.phase, t.favicon, t.title, t.url, t.audible, t.muted, t.lent, t.pinned === true, t.fade === true, t.mock?.v ?? null, t.mock?.stage ?? null, t.mock?.unseen === true]);
+    const onTv = state.tv?.kind && state.tv.tab === t.id ? state.tv.name : '';
+    const sig = JSON.stringify([onTv, t.id === state.active, t.crashed, t.asleep, t.loading, t.phase, t.favicon, t.title, t.url, t.audible, t.muted, t.lent, t.pinned === true, t.fade === true, t.mock?.v ?? null, t.mock?.stage ?? null, t.mock?.unseen === true]);
     let r = rows.get(t.id);
     if (!r || r.sig !== sig) {
       const fresh = buildRow(t, false);
@@ -1336,10 +1345,6 @@ function tabMenu(t, x, y) {
   item('Pop out', () => window.samara?.browserPopout?.(t.id));
   // The same as dragging it out of the window (2026-10-13).
   item('Open in new window', () => window.samara?.browserTab?.({ id: t.id, act: 'newwindow' }));
-  // Sheet 89: his TV, the whole window (AirPlay) or just the video (Chromecast).
-  const tv = expander(m, 'Send to TV');
-  tv('The whole window', () => window.samara?.browserTab?.({ id: t.id, act: 'tvwindow' }));
-  tv('Just the video', () => window.samara?.browserTab?.({ id: t.id, act: 'tvvideo' }));
   item(OTHER.label, () => window.samara?.browserToMac?.(t.id));
   // His ask (2026-10-13): the page as a full tab in Samara on the other machine, brought to the front there.
   item(OTHER.open, () => window.samara?.browserOpenOther?.(t.id));
@@ -1388,7 +1393,7 @@ function buildRow(t, kid) {
     // Sheet 3: asleep is sunk flush into the wood, colour drained. Click and it wakes where it was.
     // Sheet 43d (2026-10-20): a small pixel moon instead of the word, which was too small to read.
     if (asleep && !t.lent) { const z = document.createElement('span'); z.className = 'zz moon'; z.title = 'Asleep: click to wake it'; z.setAttribute('aria-label', 'Asleep'); const m = pixIcon('moon', 1); if (m) z.append(m); else z.textContent = 'ASLEEP'; row.append(z); }
-    if (t.lent) { const z = document.createElement('span'); z.className = 'zz lent'; z.textContent = 'IN POPOUT'; row.append(z); }
+    if (t.lent && !t.lentTv) { const z = document.createElement('span'); z.className = 'zz lent'; z.textContent = 'IN POPOUT'; row.append(z); }
     // Phase R: not opened in 12 hours; it moves to Earlier at 3 AM. Click the tag to keep it.
     if (t.fade) {
       const k = Object.assign(document.createElement('button'), { type: 'button', className: 'tonight', textContent: 'TONIGHT', title: 'Moves to Earlier at 3 AM. Click to keep it.' });
@@ -1402,6 +1407,12 @@ function buildRow(t, kid) {
       p.addEventListener('click', (e) => { e.stopPropagation(); window.samara?.browserPopout?.(t.id); });
       // Send to the other computer is in the tab's right-click and the ⋯ menu now (sheet 89).
       row.append(p);
+    }
+    // Sheet 125: the tab on the TV wears a small lit TV, like the icon in the bar while it plays.
+    if (state.tv?.kind && state.tv.tab === t.id) {
+      const m = Object.assign(document.createElement('span'), { className: 'tvmark', title: `On ${state.tv.name}` });
+      m.setAttribute('aria-label', m.title); m.append(pixIcon('video', 2) ?? document.createTextNode('TV'));
+      row.append(m);
     }
     if (t.audible || t.muted) {
       // Sheet 3: a real button. Press it to mute; pressed in, with a red slash, when muted.
@@ -1655,7 +1666,7 @@ el('popallow').addEventListener('click', () => { window.samara?.browserAct?.('po
 // ---- a finished download: the little wood tap (the notice itself is on Samara's notice layer, sheet 106)
 window.samara?.onBrowserDownload?.((d) => { if (d?.state === 'completed') tap(1.4); });
 // ---- Sheet 106 v7: a notice drops from under what caused it. Samara asks where that key is; it pulses gold twice.
-const NOTICE_KEY = { dl: 'dlkey', shield: 'lock', menu: 'menukey', slot: 'slot', tabs: 'drawerkey', rune: 'runeslot' };
+const NOTICE_KEY = { dl: 'dlkey', shield: 'lock', menu: 'menukey', slot: 'slot', tabs: 'drawerkey', rune: 'runeslot', tv: 'tvkey' };
 window.samara?.onBrowserNoticeFrom?.(async (m) => {
   if (!m || !Number.isInteger(m.seq)) return;
   let k = el(NOTICE_KEY[m.from] ?? 'menukey');
@@ -1666,7 +1677,7 @@ window.samara?.onBrowserNoticeFrom?.(async (m) => {
   if (!k || k.hidden || !r || r.width < 4) { k = el('menukey'); r = k.getBoundingClientRect(); }
   // under the band, or under a chip hanging from it (the PIN, a share, the TV playing)
   let bottom = el('band').getBoundingClientRect().bottom;
-  for (const id of ['sharechip', 'vaultchip', 'tvchip', 'afsavechip']) { const x = el(id); if (x && !x.hidden) bottom = Math.max(bottom, x.getBoundingClientRect().bottom + 4); }
+  for (const id of ['sharechip', 'vaultchip', 'afsavechip']) { const x = el(id); if (x && !x.hidden) bottom = Math.max(bottom, x.getBoundingClientRect().bottom + 4); }
   window.samara?.browserNoticeAt?.({ seq: m.seq, left: r.left, right: r.right, bottom });
   const lit = m.from === 'slot' ? el('slot') : k;
   lit.classList.remove('ntsrc'); void lit.offsetWidth; lit.classList.add('ntsrc');
@@ -1691,7 +1702,8 @@ function redLever() {
 el('phishback').addEventListener('click', () => window.samara?.browserAct?.('phishback'));
 el('bankchrome').addEventListener('click', () => window.samara?.browserAct?.('bankchrome'));
 el('bankback').addEventListener('click', () => window.samara?.browserAct?.('phishback'));
-el('reclaim').addEventListener('click', () => window.samara?.browserAct?.('reclaim'));
+// Sheet 125: a tab on the TV comes back the TV's way (its notice's Bring it back); the pop-out's, the pop-out's.
+el('reclaim').addEventListener('click', () => { const t = state.tabs.find((x) => x.id === state.active); if (t?.lentTv) window.samara?.browserTv?.('back'); else window.samara?.browserAct?.('reclaim'); });
 // Sheet 40 B: the pop-out's own keys. The words follow each press (the pop-out keeps the real state).
 el('poppause').addEventListener('click', () => { window.samara?.browserAct?.('poppause'); el('poppause').textContent = el('poppause').textContent === 'Pause' ? 'Play' : 'Pause'; });
 el('phishreal').addEventListener('click', () => window.samara?.browserAct?.('phishreal'));
@@ -1707,7 +1719,6 @@ window.samara?.onBrowserTabs?.((s) => {
   const size = s.tabSize === 's' || s.tabSize === 'm' ? s.tabSize : 'l';
   if (!document.documentElement.classList.contains('tsize-' + size)) { document.documentElement.classList.remove('tsize-s', 'tsize-m', 'tsize-l'); document.documentElement.classList.add('tsize-' + size); }
   railTabs(s);
-  paintSoundMark();
   paintMarks(s.marks);
   paintMockKey(s.mockups);
   paintHyruleKey(s);
@@ -1753,6 +1764,9 @@ window.samara?.onBrowserTabs?.((s) => {
   el('lentplate').hidden = !t?.lent;
   // Sheet 40 B: what is playing, its site, and the still taken as it went to the pop-out (sent once).
   if (typeof s.lentShot === 'string') el('lentshot').style.backgroundImage = `url("${s.lentShot}")`;
+  // Sheet 125: lent to the TV, the plate says so, and there is no pop-out to pause
+  el('lentlive').lastChild.textContent = t?.lentTv ? `ON ${String(state.tv?.name || 'your TV').toUpperCase()}` : 'PLAYING IN THE POP-OUT';
+  el('poppause').hidden = Boolean(t?.lentTv);
   if (t?.lent) {
     el('lenttitle').textContent = t.title || '';
     const h = hostOf(t.url).replace(/^www\./, '');
@@ -2817,15 +2831,11 @@ if (!SOLO && !FLOAT) {
   startRune({ slot: el('runeslot'), band: el('band'), closeOthers: () => { closeMenu(); closeDrawer(); closeDl(); } });
 }
 
-// ---------------------------------------------------------------- sheet 89, the TV
+// ---------------------------------------------------------------- sheet 89, the TV (sheet 125: the couch hand-off)
 {
-  const ARROW = '<svg width="12" height="12" viewBox="0 0 6 6" shape-rendering="crispEdges" aria-hidden="true"><path fill="#6b5132" d="M0 2h3V0h1v1h1v1h1v2H5v1H4v1H3V4H0z"/></svg>';
-  const tvkey = el('tvkey'), chip = el('tvchip');
+  const tvkey = el('tvkey');
   tvkey.append(pixIcon('video', 2) ?? document.createTextNode('TV'));
-  el('tvtag').prepend(pixIcon('video', 1.5) ?? document.createTextNode(''));
-  el('tvface').append(pixIcon('video', 2) ?? document.createTextNode(''));
-  el('tvto').innerHTML = ARROW;
-  let keys = { yes: '', no: '' }, was = null, tvNow = null, drawn = '';
+  let tvNow = null, drawn = '';
   // Sheet 99: the TV icon's screen filling a third per step (pixicons' "video", 10 x 10 at 2x, its own palette)
   const TV_MAP = ['kkkkkkkkkk', 'kSSSSSSSSk', 'kSSSSSSSSk', 'kSSSSSSSSk', 'kSSSSSSSSk', 'kSSSSSSSSk', 'kSSSSSSSSk', 'kkkkkkkkkk', '...kGGk...', '.kkkkkkkk.'];
   const tvFill = (step) => {
@@ -2837,13 +2847,6 @@ if (!SOLO && !FLOAT) {
     }));
     return c;
   };
-  const code = el('tvcode'), boxes = [...code.querySelectorAll('input')];
-  const typed = () => boxes.map((x) => x.value).join('').toUpperCase();
-  for (const [i, x] of boxes.entries()) {
-    x.addEventListener('input', () => { x.value = x.value.replace(/[^0-9a-f]/gi, '').slice(-1).toUpperCase(); if (x.value && boxes[i + 1]) boxes[i + 1].focus(); if (typed().length === 6) window.samara?.browserTv?.('code:' + typed()); });
-    x.addEventListener('keydown', (e) => { if (e.key === 'Backspace' && !x.value && boxes[i - 1]) { boxes[i - 1].focus(); boxes[i - 1].value = ''; } if (e.key === 'Enter' && typed().length === 6) window.samara?.browserTv?.('code:' + typed()); if (e.key === 'Escape') window.samara?.browserTv?.('nolink'); });
-    x.addEventListener('paste', (e) => { const t = (e.clipboardData?.getData('text') || '').replace(/[^0-9a-f]/gi, '').toUpperCase().slice(0, 6); if (!t) return; e.preventDefault(); boxes.forEach((b, j) => { b.value = t[j] ?? ''; }); if (t.length === 6) window.samara?.browserTv?.('code:' + t); else boxes[t.length]?.focus(); });
-  }
   window.paintTv = (tv) => {
     tvNow = tv;
     // the icon: playing (the full picture, it breathes once as it starts), sending (filling), or ready to send (dim)
@@ -2852,70 +2855,20 @@ if (!SOLO && !FLOAT) {
     const want = playing ? 'play' : going ? 'step' + tv.step : on ? 'idle' : '';
     if (want !== drawn) {
       tvkey.replaceChildren(going ? tvFill(tv.step) : pixIcon('video', 2) ?? document.createTextNode('TV'));
-      if (want === 'play') { void tvkey.offsetWidth; tvkey.classList.add('live'); }
+      if (want === 'play') { void tvkey.offsetWidth; tvkey.classList.add('live'); if (drawn.startsWith('step')) tvChime(); }
       drawn = want;
     }
     tvkey.classList.toggle('idle', want === 'idle'); tvkey.classList.toggle('going', going);
-    tvkey.title = playing ? `On ${tv.name}` : tv?.toTv ? 'Send to TV' : 'Send window';
+    tvkey.title = playing ? `On ${tv.name}` : 'Send to TV';
     tvkey.setAttribute('aria-label', tvkey.title);
     tvkey.hidden = !on;
-    // the ask: setting yeet up as a second screen, what is playing there, the code (sheet 99), or the TV asleep
-    // Sheet 106 v7: the code, the TV asleep and the once-only setup are notices now; only what is playing stays here.
-    const ask = tv?.ask === 'playing' ? 'playing' : null;
-    if (!ask) { chip.hidden = true; was = null; return; }
-    const name = tv.name || 'your TV';
-    const faces = chip.querySelector('.faces');
-    faces.hidden = ask === 'link' || ask === 'asleep';
-    code.hidden = ask !== 'link';
-    chip.classList.toggle('k-bad', ask === 'asleep');
-    el('tvtagw').textContent = ask === 'asleep' ? 'Went wrong' : 'Your TV';
-    el('tvfrom').textContent = (tv.site || 'S').replace(/^www\./, '').charAt(0).toUpperCase();
-    if (ask === 'setup') {
-      el('tvq').textContent = `Show this window on ${name}?`;
-      el('tvm').replaceChildren('Once only: your Mac needs ', Object.assign(document.createElement('b'), { textContent: name }), ' as a second screen. Samara opens the place to turn it on.');
-      keys = { yes: 'displays', no: 'close' }; el('tvyes').firstChild.textContent = 'Open Displays'; el('tvno').firstChild.textContent = 'Not now';
-    } else if (ask === 'link') {
-      el('tvq').textContent = `Link Samara to ${name}`;
-      el('tvm').textContent = tv.linkErr || 'Type the code your TV is showing. Only this once.';
-      if (tv.linkErr && was === 'link') { code.classList.remove('wrong'); void code.offsetWidth; code.classList.add('wrong'); boxes.forEach((b) => { b.value = ''; }); boxes[0].focus(); }
-      keys = { yes: 'code', no: 'nolink' }; el('tvyes').firstChild.textContent = 'Link'; el('tvno').firstChild.textContent = 'Not now';
-      if (was !== 'link') { boxes.forEach((b) => { b.value = ''; }); setTimeout(() => boxes[0].focus(), 60); }
-    } else if (ask === 'asleep') {
-      el('tvq').textContent = `${name === 'your TV' ? 'Your TV' : name} didn't wake up`;
-      el('tvm').textContent = 'Turn it on with its remote, then try again. Or send this window, which works with the TV asleep.';
-      keys = { yes: 'retry', no: 'send:window' }; el('tvyes').firstChild.textContent = 'Try again'; el('tvno').firstChild.textContent = 'Send window';
-    } else {
-      el('tvq').textContent = tv.kind === 'window' ? `This window is on ${name}` : `Playing on ${name}`;
-      el('tvm').replaceChildren(Object.assign(document.createElement('b'), { textContent: tv.title || tv.site }), tv.kind === 'window' ? '' : (tv.site ? `, from ${tv.site}` : ''), '.');
-      keys = { yes: 'back', no: 'stop' }; el('tvyes').firstChild.textContent = 'Bring it back'; el('tvno').firstChild.textContent = tv.kind === 'window' ? 'Back to the Mac' : 'Stop';
-    }
-    // the code and the asleep ask hang from the TV icon; the others from the address bar, flush with its left edge
-    const band = el('band').getBoundingClientRect(), slot = el('slot').getBoundingClientRect(), k = tvkey.getBoundingClientRect();
-    chip.style.left = Math.round((ask === 'link' || ask === 'asleep') && k.width ? k.left - band.left - 22 : slot.left - band.left) + 'px';
-    if (was !== ask) { chip.classList.remove('in'); void chip.offsetWidth; chip.classList.add('in'); }
-    was = ask;
-    chip.hidden = false;
+    // Sheet 125: what is playing, Stop's question, the code and the TV that did not wake are all the TV's notice, hung
+    // from this icon (browser-notices.ts tvNoticeSync); nothing of its own hangs here any more.
   };
-  // One click: Send to TV (or Send window on a site that cannot go on its own); while playing, what and where.
+  // One click (sheet 125): sends; while something is on the TV, opens or closes its notice.
   tvkey.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (tvNow?.kind || tvNow?.ask) window.samara?.browserTv?.(chip.hidden ? 'open' : 'close');
-    else if (tvNow?.step == null) window.samara?.browserTv?.(tvNow?.toTv ? 'send' : 'send:window');
+    if (tvNow?.kind || (tvNow?.ask && tvNow.ask !== 'link')) window.samara?.browserTv?.(tvNow?.ask ? 'close' : 'open');
+    else if (tvNow?.step == null) window.samara?.browserTv?.('send');
   });
-  // Right-click: his two ways , and the TV's settings.
-  tvkey.addEventListener('contextmenu', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    closeTabMenu();
-    const m = document.createElement('div'); m.id = 'tabmenu'; m.className = 'tabmenu'; m.setAttribute('role', 'menu');
-    const item = (label, act, off = false) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = label; b.disabled = off;
-      b.addEventListener('click', () => { closeTabMenu(); window.samara?.browserTv?.(act); }); m.append(b); };
-    item('Send to TV', 'send', !tvNow?.toTv);
-    item('Send window', 'send:window');
-    m.append(Object.assign(document.createElement('div'), { className: 'sep' }));
-    item('TV settings', 'settings');
-    placeMenu(m, e.clientX, e.clientY);
-  });
-
-  el('tvyes').addEventListener('click', () => { if (keys.yes === 'code') { if (typed().length === 6) window.samara?.browserTv?.('code:' + typed()); else boxes.find((b) => !b.value)?.focus(); } else if (keys.yes) window.samara?.browserTv?.(keys.yes); });
-  el('tvno').addEventListener('click', () => { if (keys.no) window.samara?.browserTv?.(keys.no); });
 }

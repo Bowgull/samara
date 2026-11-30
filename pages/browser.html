@@ -127,15 +127,6 @@
       </form>
       <div class="vlist" id="vaultlist" hidden></div>
     </div>
-    <!-- Sheet 89: the TV ask, in sheet 86's family: the TV's colour, Samara's pixel screen, where it comes from and goes. -->
-    <div class="bandchip kind k-tv" id="tvchip" hidden>
-      <span class="tag" id="tvtag"><span id="tvtagw">Your TV</span></span>
-      <div class="q2"><span class="faces"><span class="face"><i class="bm-letter" id="tvfrom"></i></span><span class="to" id="tvto"></span><span class="face" id="tvface"></span></span><span id="tvq"></span></div>
-      <p class="m" id="tvm"></p>
-      <!-- Sheet 99: the code his TV shows, the very first Send to TV only (six letters and numbers). -->
-      <div class="tvcode" id="tvcode" hidden><input maxlength="1" aria-label="Code 1"><input maxlength="1" aria-label="Code 2"><input maxlength="1" aria-label="Code 3"><input maxlength="1" aria-label="Code 4"><input maxlength="1" aria-label="Code 5"><input maxlength="1" aria-label="Code 6"></div>
-      <div class="keys"><button class="key primary sm" id="tvyes" type="button"><span></span><span class="k">A</span></button><button class="key sm" id="tvno" type="button"><span></span><span class="k">Z</span></button></div>
-    </div>
     <!-- 6.24: sharing the screen in a call. He picks one screen or one window, every time; the site never chooses. -->
     <div class="bandchip share" id="sharechip" hidden>
       <div class="q" id="shareq">Share your screen?</div>
@@ -250,7 +241,7 @@
   <div class="loading" id="loading"><i></i></div>
   <div class="body3">
     <div class="well">
-      <div class="hnd"><button type="button" id="drawerkey" aria-label="Show the tabs" aria-expanded="false"></button><span class="newn" id="newn" hidden></span><b class="sndmark" id="sndmark" role="img" aria-label="A tab is playing sound" hidden><svg viewBox="0 0 8 8" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true"><path d="M3 0h1v8H3zM2 1h1v6H2zM0 2h2v4H0zM6 1h1v1H6zM7 2h1v4H7zM6 6h1v1H6zM5 3h1v2H5z" fill="#2a1c00"/></svg></b></div>
+      <div class="hnd"><button type="button" id="drawerkey" aria-label="Show the tabs" aria-expanded="false"></button><span class="newn" id="newn" hidden></span></div>
       <!-- Link preview: the real address of the link he points at, in the wood under the page. -->
       <div class="linkpeek" id="linkpeek" hidden></div>
       <div class="recess">
@@ -286,7 +277,7 @@
           <div class="plate lentplate" id="lentplate" hidden>
             <div class="lp-shot" id="lentshot"></div>
             <div class="lp-dim"></div>
-            <div class="lp-live"><i></i>PLAYING IN THE POP-OUT</div>
+            <div class="lp-live" id="lentlive"><i></i>PLAYING IN THE POP-OUT</div>
             <div class="lp-shelf">
               <div><span class="plq site" id="lentsite"></span><h3 id="lenttitle"></h3></div>
               <div class="keys">

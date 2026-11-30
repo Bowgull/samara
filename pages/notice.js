@@ -115,6 +115,50 @@ function parchment(n) {
   return out;
 }
 
+// ---- sheet 125: the TV's controls, under the parchment while something plays on the TV. The glyphs are the pop-out
+// player's own 9 x 9 ones (player/pix.js GLYPH) and the remote's bold + and - (sheet 125 v3).
+const G9 = {
+  play: ['..O......', '..OO.....', '..OOO....', '..OOOO...', '..OOOOO..', '..OOOO...', '..OOO....', '..OO.....', '..O......'],
+  pause: ['.OO..OO..', '.OO..OO..', '.OO..OO..', '.OO..OO..', '.OO..OO..', '.OO..OO..', '.OO..OO..', '.OO..OO..', '.OO..OO..'],
+  next: ['.O.....O.', '.OO....O.', '.OOO...O.', '.OOOO..O.', '.OOOOO.O.', '.OOOO..O.', '.OOO...O.', '.OO....O.', '.O.....O.'],
+  prev: ['.O.....O.', '.O....OO.', '.O...OOO.', '.O..OOOO.', '.O.OOOOO.', '.O..OOOO.', '.O...OOO.', '.O....OO.', '.O.....O.'],
+  vol: ['....O....', '...OO..O.', 'OOOOO...O', 'OOOOO.O.O', 'OOOOO.O.O', 'OOOOO.O.O', 'OOOOO...O', '...OO..O.', '....O....'],
+  minus: ['......', '......', '......', 'OOOOOO', 'OOOOOO', 'OOOOOO', '......', '......', '......'],
+  plus: ['.......', '..OOO..', '..OOO..', 'OOOOOOO', 'OOOOOOO', 'OOOOOOO', '..OOO..', '..OOO..', '.......'],
+  pad: ['...OOO...', '...OOO...', '...OOO...', 'OOO...OOO', 'OOO.O.OOO', 'OOO...OOO', '...OOO...', '...OOO...', '...OOO...'],
+};
+function glyph(...names) {
+  const NS = 'http://www.w3.org/2000/svg', wrap = T('span', 'gl');
+  for (const name of names) {
+    const g = G9[name], w = g[0].length, svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('width', String(w * 2)); svg.setAttribute('height', '18'); svg.setAttribute('viewBox', `0 0 ${w} 9`);
+    svg.setAttribute('shape-rendering', 'crispEdges'); svg.setAttribute('aria-hidden', 'true');
+    g.forEach((row, y) => [...row].forEach((c, x) => { if (c !== 'O') return; const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', String(x)); r.setAttribute('y', String(y)); r.setAttribute('width', '1'); r.setAttribute('height', '1'); svg.append(r); }));
+    wrap.append(svg);
+  }
+  return wrap;
+}
+const clock = (sec) => { const t = Math.max(0, Math.floor(sec)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, x = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+function tvControls(n) {
+  const c = n.tvctl, out = [];
+  if (c.time && c.len > 0) {
+    const bar = T('div', 'tvbar');
+    const track = T('span', 'tvtrack'), fill = T('i'); fill.style.width = `${Math.min(100, (c.at / c.len) * 100).toFixed(2)}%`; track.append(fill);
+    bar.append(T('span', 'tvt', clock(c.at)), track, T('span', 'tvt', clock(c.len)));
+    out.push(bar);
+  }
+  const row = T('div', 'tvkeys');
+  const k = (act, label, ...g) => { const b = T('button', 'key sm tvk'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.append(glyph(...g)); b.addEventListener('click', () => window.samaraNotice?.act(n.id, 'tv:' + act)); row.append(b); return b; };
+  if (c.playing === true) k('pause', 'Pause', 'pause'); else if (c.playing === false) k('play', 'Play', 'play'); else k('toggle', 'Play or pause', 'play', 'pause');
+  k('back10', 'Back 10 seconds', 'prev').append(T('span', 'tvn', '10'));
+  k('fwd10', 'Ahead 10 seconds', 'next').prepend(T('span', 'tvn', '10'));
+  k('voldown', 'Quieter', 'vol', 'minus');
+  k('volup', 'Louder', 'vol', 'plus');
+  if (c.remote) { const r = k('remote', 'Remote', 'pad'); r.classList.add('tvrem'); r.append(T('span', 'tvn', 'Remote')); }
+  out.push(row);
+  return out;
+}
+
 function draw(s) {
   const n = s.notice, was = el;
   if (s.fresh || !cur || cur.notice.id !== n.id) picked = n.picks?.length === 1 ? n.picks[0].id : (n.picked ?? null);
@@ -133,6 +177,7 @@ function draw(s) {
   } else {
     if (count) hd.append(count);
     box.append(...parchment(n));
+    if (n.tvctl) box.append(...tvControls(n));
     if (n.keys?.length) { const f = T('div', 'upfoot'); n.keys.forEach((k, i) => f.append(key(k, i, n))); box.append(f); }
   }
   box.addEventListener('mouseenter', () => { box.classList.add('held'); window.samaraNotice?.hover(true); });

@@ -1336,3 +1336,7 @@ html.mac .band{-webkit-app-region:no-drag}
   box-shadow:0 3px 0 var(--outline),inset 0 2px 0 var(--gold-light);display:inline-flex;align-items:center}
 .slot .who .takek:active{top:2px;box-shadow:0 0 0 var(--outline),inset 0 2px 0 var(--gold-light)}
 .slot .who.you{color:#cfe7ff}
+
+/* Sheet 125: the tab on the TV, a small lit TV in its row (the bar icon's glow while it plays) */
+.tvmark{display:grid;place-items:center;flex:none;width:22px;height:22px;margin-left:4px;filter:drop-shadow(0 0 4px rgba(190,150,255,.85))}
+.tvmark .pix{display:block}

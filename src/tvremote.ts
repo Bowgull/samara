@@ -87,7 +87,8 @@ export function ensureCert(dir: string): { cert: Buffer; key: Buffer } {
 }
 
 // ---- the keys Samara presses (Android key codes)
-export const KEY = { HOME: 3, OK: 23, POWER: 26, PAUSE: 127, WAKEUP: 224 } as const;
+export const KEY = { HOME: 3, BACK: 4, UP: 19, DOWN: 20, LEFT: 21, RIGHT: 22, OK: 23, VOLUME_UP: 24, VOLUME_DOWN: 25, POWER: 26,
+  PLAY_PAUSE: 85, REWIND: 89, FAST_FORWARD: 90, PLAY: 126, PAUSE: 127, WAKEUP: 224 } as const;
 
 export interface TvTarget { host: string; port?: number; pairPort?: number; cert: Buffer; key: Buffer }
 const OK = 200;
@@ -164,4 +165,48 @@ export function remote(t: TvTarget, steps: TvStep[], ms = 8000): Promise<void> {
       else if (o.has(40)) go();
     }));
   });
+}
+
+/**
+ * Sheet 125: the remote window's link to the TV, kept open while the remote is up, so each key goes at once (remote()
+ * above opens a fresh one per send and waits for the TV to settle, about a second: fine for a send, too slow to steer
+ * a menu). Keys pressed before it is ready wait and go in order; a dropped link is made again on the next key; it lets
+ * go by itself after a minute with no key.
+ */
+export class RemoteLink {
+  private s: TLSSocket | null = null;
+  private ready = false;
+  private queue: F[][] = [];
+  private idle: NodeJS.Timeout | null = null;
+  private readonly t: TvTarget;
+  /** Told when the TV turns the link away (an unlinked Samara) or cannot be reached. */
+  onFail: ((why: string) => void) | null = null;
+  constructor(t: TvTarget) { this.t = t; }
+  key(k: number): void { this.push([[10, [[1, k], [2, 3]]]]); }
+  link(url: string): void { this.push([[90, [[1, url]]]]); }
+  private push(f: F[]): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.close(), 60_000);
+    if (this.s && this.ready && !this.s.destroyed) { this.s.write(frame(enc(f))); return; }
+    this.queue.push(f);
+    if (!this.s) this.open();
+  }
+  private open(): void {
+    const s = connect({ host: this.t.host, port: this.t.port ?? 6466, cert: this.t.cert, key: this.t.key, rejectUnauthorized: false });
+    this.s = s; this.ready = false;
+    const send = (f: F[]) => { if (!s.destroyed) s.write(frame(enc(f))); };
+    const go = () => { if (this.ready || this.s !== s) return; this.ready = true; for (const f of this.queue.splice(0)) send(f); };
+    s.on('error', (e) => { if (this.s === s) { this.onFail?.(e.message); this.drop(); } });
+    s.on('close', () => { if (this.s === s) { if (!this.ready) this.onFail?.('the TV turned Samara away'); this.drop(); } });
+    s.on('data', reader((m) => {
+      const o = dec(m);
+      const conf = sub(o, 1);
+      if (conf) { const feat = 611 & Number(conf.get(1) ?? 0); send([[1, [[1, feat], [2, [[3, 1], [4, '1'], [5, 'atvremote'], [6, '1.0.0']]]]]]); }
+      else if (o.has(2)) { send([[2, [[1, 611]]]]); setTimeout(go, 400); }
+      else if (o.has(8)) send([[9, [[1, Number(sub(o, 8)?.get(1) ?? 0)]]]]);
+      else if (o.has(40)) go();
+    }));
+  }
+  private drop(): void { const s = this.s; this.s = null; this.ready = false; this.queue = []; try { s?.destroy(); } catch { /* gone */ } }
+  close(): void { if (this.idle) clearTimeout(this.idle); this.idle = null; this.drop(); }
 }
