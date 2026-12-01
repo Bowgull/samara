@@ -1645,6 +1645,26 @@
       "at": "2026-12-01T09:21:00-05:00",
       "text": "Notes come back on the screen you left them.",
       "kind": "feature"
+    },
+    {
+      "at": "2026-12-01T10:55:00-05:00",
+      "text": "Send to TV: a video or a whole tab goes to your TV, with its own remote. F7 to F9 work too.",
+      "kind": "feature"
+    },
+    {
+      "at": "2026-12-01T10:56:00-05:00",
+      "text": "Pages load faster. Samara's home-network check no longer makes each page wait.",
+      "kind": "fix"
+    },
+    {
+      "at": "2026-12-01T10:57:00-05:00",
+      "text": "That check now goes through your private Quad9 lookup, so your internet provider can't see those site names.",
+      "kind": "fix"
+    },
+    {
+      "at": "2026-12-01T10:58:00-05:00",
+      "text": "Claude's connector is called Samara now, with the lantern.",
+      "kind": "fix"
     }
   ]
 }
