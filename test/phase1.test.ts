@@ -89,3 +89,14 @@ test('a pop-up is kept wholly on its screen, shrunk if it is bigger (2026-11-13)
   assert.deepEqual(fitIn(sansui, { x: -1920, y: 0, width: 2500, height: 1300 }), { x: -1920, y: 0, width: 1920, height: 1080 });
   assert.deepEqual(fitIn(sansui, { x: -1000, y: 300, width: 400, height: 200 }), { x: -1000, y: 300, width: 400, height: 200 });
 });
+
+test('a name looked up in the last minute answers at once, and parts of one page share one look-up', async () => {
+  let asked = 0;
+  const look = (async () => { asked++; await new Promise((r) => setTimeout(r, 20)); return [{ address: '93.184.216.34', family: 4 }]; }) as any;
+  const a = resolvesInward('shared.example', look), b = resolvesInward('shared.example', look);
+  assert.ok(a instanceof Promise);
+  assert.equal(await a, false); assert.equal(await b, false);
+  assert.equal(asked, 1);
+  assert.equal(resolvesInward('shared.example', look), false);   // no promise: no wait for the page
+  assert.equal(asked, 1);
+});

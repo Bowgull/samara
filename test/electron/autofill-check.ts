@@ -66,6 +66,10 @@ app.whenReady().then(async () => {
   const b: any = new SamaraBrowser({ origin: pages.origin, stateDir, preloadPath: path.join(HERE, '..', '..', 'src', 'samarapreload.cjs'),
     tabPreloadPath: path.join(HERE, '..', '..', 'src', 'tabpreload.cjs'), settingsPreloadPath: path.join(HERE, '..', '..', 'src', 'settingspreload.cjs'), thingsPreloadPath: path.join(HERE, '..', '..', 'src', 'thingspreload.cjs') });
   wireBrowser(() => b);
+  // The made-up sites are served from this computer (host-resolver-rules), and since 2026-12-01 the home-network guard asks
+  // Chromium, which sees that. Here they stand for public sites, as they did when the guard's look-up could not resolve them.
+  const { useChromiumLookup } = await import('../../src/netlookup.ts');
+  useChromiumLookup({ resolveHost: () => Promise.reject(new Error('a made-up public site')) });
   console.log('stage: browser made');
   b.setSetting('afDetails', { name: 'Alex Example', emails: ['alex@example.com', 'alex.work@example.com'], phone: '555-0142', street: '12 Harbour St', city: 'Halifax', postal: 'B3H 1A1' });
   const shopTab = () => b.tabs.find((t: any) => t.view && !t.internal && !t.view.webContents.isDestroyed());
