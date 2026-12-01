@@ -354,7 +354,10 @@ export const ThingsPart = {
     this.inTab(this.tabs[i]!);
     const at = this.paneTabs().indexOf(this.tabs[i]!);
     // A tab playing in the popout comes back first, so its page is closed here and nowhere else.
-    if (this.tabs[i]!.lent) this.onReclaim?.();
+    // A tab on the TV (sheet 125) comes back from its TV window instead, so that window and the TV's controls go with it.
+    const ct = this.tabs[i]!;
+    if (ct.lentTv && this.tv?.kind === 'window' && this.tv.tab === id) void this.tvOff(false);
+    else if (ct.lent) this.onReclaim?.();
     // Sheet 115: he closed one of Claude's tabs himself: Claude is told with its next step, never a silent disappearance.
     if (this.tabs[i]!.claude && !this.jobClosing.delete(id)) {
       const dp = this.driver.pageOfTab(id), dj = dp ? this.driver.job(dp.job) : undefined;

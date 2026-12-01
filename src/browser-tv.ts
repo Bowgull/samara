@@ -349,7 +349,9 @@ export const TvPart = {
   tvCtlRefresh(this: SamaraBrowser): void {
     const n = this.tvNotice, c = this.tvCtl();
     if (n && n.ask === 'playing' && c) this.notices.update(n.id, { tvctl: c });
-    this.tvRemoteSync();
+    // The Mac's Now Playing follows too (2026-12-01): paused or played from the TV or the panel, F8 still knows which.
+    // tvNowSync keeps the remote window in step as before, and sends macOS nothing when nothing changed.
+    this.tvNowSync();
   },
 
   /** A key on the TV at once, over the link kept open (the remote service; Samara linked once). */

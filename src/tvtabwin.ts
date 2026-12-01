@@ -2,7 +2,7 @@
 // uses the TV as a second screen over AirPlay). The rest of Samara stays on the Mac. Watched from across the room, so the
 // whole tab is zoomed (text, pictures and buttons together; the page keeps its layout), it stays inside the TV's outer
 // 5% (which some TVs cut off), and the pointer is drawn bigger in this window only; the Mac's pointer is left alone.
-import { BrowserWindow, nativeImage, type Display, type WebContentsView } from 'electron';
+import { BrowserWindow, nativeImage, screen, type Display, type WebContentsView } from 'electron';
 import path from 'node:path';
 import { SAFE_WEB_PREFERENCES, lockDown } from './safety.ts';
 
@@ -59,7 +59,11 @@ export class TvTabWin {
     // the menu bar and the Dock stay off the TV's screen while the tab is there
     if (process.platform === 'darwin') w.setSimpleFullScreen(true);
     w.showInactive();
-    w.on('closed', () => { if (!this.letGo) this.onGone?.(); });
+    // The TV stopped being a screen (AirPlay ended, the TV went off): the window does not close by itself, so the tab
+    // would stay lent and zoomed. It comes home as if the window closed (2026-12-01).
+    const gone = (_e: unknown, d: Display) => { if (d.id === o.display.id && !this.letGo) this.onGone?.(); };
+    screen.on('display-removed', gone);
+    w.on('closed', () => { screen.off('display-removed', gone); if (!this.letGo) this.onGone?.(); });
   }
   /** The tab, back as it was (its zoom, no big pointer), out of this window, which closes. Null if it went. */
   release(): WebContentsView | null {
