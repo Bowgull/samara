@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { closedCleanly, lastRun, memoryLine, siteOf } from '../src/flight.ts';
+import { closedCleanly, lagLine, lastRun, memoryLine, siteOf } from '../src/flight.ts';
 
 test('only the site name is ever written, never the full address', () => {
   assert.equal(siteOf('https://www.youtube.com/watch?v=abc&t=5'), 'www.youtube.com');
@@ -29,4 +29,9 @@ test('memory adds every process up and names the biggest kinds', () => {
     { type: 'Browser', memory: { workingSetSize: 50 * 1024 } },
   ]);
   assert.equal(line, 'memory 650 MB in 4 processes (Tab 400, GPU 200, Browser 50)');
+});
+
+test('the freeze line stays quiet under 50 ms and says the worst freeze and the 99% mark above it', () => {
+  assert.equal(lagLine(60, 25), null);
+  assert.equal(lagLine(1520, 140), 'main thread froze up to 1500 ms (99% of the time under 120 ms)');
 });

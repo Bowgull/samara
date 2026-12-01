@@ -4,11 +4,14 @@
 //   - whether Samara closed cleanly last time (a "running" mark is left while it runs and removed on a normal quit),
 //   - a page that went away (crashed, out of memory, killed) and a helper process that died, with the reason,
 //   - a page that stopped answering, and how long until it answered again,
-//   - Samara's memory every 10 minutes, so a slow climb shows.
+//   - Samara's memory every 10 minutes, so a slow climb shows,
+//   - and how long Samara's main thread froze in those 10 minutes (2026-12-01, his "laggy, hitching"): while it is
+//     stuck, every tab's requests and every click on Samara's own bars wait.
 // Only a site's name is ever written, never its full address (a log may be shared when something goes wrong).
 import { EventEmitter } from 'node:events';
 import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import { readJson, saveJson } from './store.ts';
 import { sched } from './sched.ts';
 import { setSwallowSink, swallowSummary } from './swallow.ts';
@@ -46,6 +49,15 @@ export function memoryLine(metrics: Metric[]): string {
 }
 
 /**
+ * The main thread's worst freeze and its 99th percentile, in ms (the meter's 20 ms tick is taken off). Null when it
+ * never froze long enough for anyone to feel (under 50 ms), so a quiet log stays quiet.
+ */
+export function lagLine(maxMs: number, p99Ms: number): string | null {
+  const worst = Math.max(0, Math.round(maxMs - 20)), p99 = Math.max(0, Math.round(p99Ms - 20));
+  return worst < 50 ? null : `main thread froze up to ${worst} ms (99% of the time under ${p99} ms)`;
+}
+
+/**
  * Trouble as it happens, for whoever wants to act on it (the capture engine keeps a picture of his window): 'gone' when
  * a page went away, 'hang' when a page stopped answering. Each with the page's webContents.
  */
@@ -68,7 +80,12 @@ export function startFlight(app: Electron.App, dir: string, log: (s: string) => 
     wc.on('unresponsive', () => { since = Date.now(); log(`flight: page not answering on ${where(wc)}`); trouble.emit('hang', wc); });
     wc.on('responsive', () => { if (since) log(`flight: page answering again on ${where(wc)} after ${((Date.now() - since) / 1000).toFixed(1)} s`); since = 0; });
   });
-  const mem = () => { try { log('flight: ' + memoryLine(app.getAppMetrics() as Metric[])); } catch { /* not now */ } };
+  let lag: IntervalHistogram | null = null;
+  try { lag = monitorEventLoopDelay({ resolution: 20 }); lag.enable(); } catch { lag = null; }
+  const mem = () => {
+    try { log('flight: ' + memoryLine(app.getAppMetrics() as Metric[])); } catch { /* not now */ }
+    if (lag) { const l = lagLine(lag.max / 1e6, lag.percentile(99) / 1e6); if (l) log('flight: ' + l); lag.reset(); }
+  };
   sched.every('flight.memory', 10 * 60_000, mem, { first: 60_000 });
   // Phase 0 (2026-11-24): the first failure of each place we carry on past, then once an hour how many there were.
   setSwallowSink((s) => log('flight: ' + s));

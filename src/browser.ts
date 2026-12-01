@@ -50,7 +50,7 @@ import { fitIn } from './geometry.ts';
 import { SavePaths, programAsk, quarantineMark, safeName, sameSite, siteOfUrl, zoneMark } from './downloads.ts';
 import { readJson } from './store.ts';
 import { carriesData, goesInward, grantKey, grantTop, keyWeigh, needsLookup, ownPopup, personal, privateHost, reachesIn, siteOf, JOB_SITES, jobTask } from './driverrules.ts';
-import { resolvesInward } from './netlookup.ts';
+import { resolvesInward, useChromiumLookup } from './netlookup.ts';
 import { SiteRules, notifyOrigin, siteKey, type Tri } from './siterules.ts';
 import { DeviceOk, deviceName, type KnownDevice } from './devices.ts';
 import { svgToPng } from './svgicon.ts';
@@ -1087,6 +1087,8 @@ export class SamaraBrowser {
       cookieWrite = setTimeout(() => { cookieWrite = null; ses.cookies.flushStore().catch(() => { /* next change tries again */ }); }, 2000);
     });
     // A web page never reaches this computer or the home network (2026-10-14): on before the ad lists load.
+    // Speed (2026-12-01): the rebinding check asks the tabs' own Chromium resolver (encrypted, cached for the page's load).
+    useChromiumLookup(ses);
     guardRequests(ses, netGuard, null);
     // His paused sites and the call sites go in with the lists, built into the kept engine (speed check 2026-10-24).
     void blockAds(ses, this.o.stateDir, { cosmetic: true, guard: netGuard, paused: [...this.paused, ...CALL_SITES] }).then((b) => {

@@ -93,8 +93,10 @@ export function guardRequests(session: Session, guard: RequestGuard, blocker: Bl
     try { stop = guard(d); } catch { stop = false; }
     // A guard that must look a name up answers later (netlookup.ts); the request waits for it, never longer than 3 s.
     if (stop instanceof Promise) {
-      void Promise.race([stop.catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))])
-        .then((s) => { if (s) cb({ cancel: true }); else after(d, cb); });
+      // The 3 s timer is cleared once the answer comes (2026-12-01): each request that waited used to leave its own running.
+      let late: ReturnType<typeof setTimeout> | undefined;
+      void Promise.race([stop.catch(() => false), new Promise<boolean>((r) => { late = setTimeout(() => r(false), 3000); })])
+        .then((s) => { clearTimeout(late); if (s) cb({ cancel: true }); else after(d, cb); });
       return;
     }
     if (stop) { cb({ cancel: true }); return; }
