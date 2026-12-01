@@ -43,6 +43,10 @@ namespace Samara { public static class Win {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref P p);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  // A note kept on the desktop (2026-11-30): to the bottom of the z-order, just above the wallpaper, without moving,
+  // sizing or activating it (HWND_BOTTOM = 1; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER).
+  public static void Bottom(IntPtr h) { if (!IsWindow(h)) return; SetWindowPos(h, new IntPtr(1), 0, 0, 0, 0, 0x0213); }
   public static void Corner(IntPtr h, int c, int edge) { if (!IsWindow(h)) return; DwmSetWindowAttribute(h, 33, ref c, 4); DwmSetWindowAttribute(h, 34, ref edge, 4); }
   public static void Region(IntPtr h, int mask, int[] s, int sx, int sy, int sw, int sh) {
     if (!IsWindow(h)) return;
@@ -415,6 +419,7 @@ ${TASKBAR_HELPER_CS}
     continue
   }
   $p = $l.Split(' ')
+  if ($p.Length -eq 2 -and $p[1] -eq 'b') { $n = [Int64]0; if ([Int64]::TryParse($p[0], [ref]$n)) { [Samara.Win]::Bottom([System.IntPtr]::new($n)) }; continue }
   if ($p.Length -ne 2 -and $p.Length -ne 5) { continue }
   $n = [Int64]0; $c = 0
   if (-not [Int64]::TryParse($p[0], [ref]$n) -or -not [Int32]::TryParse($p[1], [ref]$c)) { continue }
@@ -476,6 +481,16 @@ function send(line: string): void {
     } catch { broken = true; return; }
   }
   try { helper?.stdin?.write(line + '\n'); } catch { /* gone */ }
+}
+
+/**
+ * A note kept on the desktop (2026-11-30): sent to the bottom of the z-order, above the wallpaper and below every other
+ * window. Windows has no level for that, so it is said again whenever the note lets go of the keyboard. "<hwnd> b".
+ */
+export function toBottom(w: BaseWindow): void {
+  if (process.platform !== 'win32') return;
+  const h = hwndOf(w);
+  if (h) send(`${h} b`);
 }
 
 /** What the group proxies say: click, close, thumb (w h), peek, btn (n). */

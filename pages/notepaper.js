@@ -152,7 +152,7 @@ export function buildPaper(root, n, onChange, opts = {}) {
 /**
  * The right-click menu. `where` is 'board' (in the bubble) or 'screen' (stuck on his screen); the last part of
  * the menu differs. `act(name, value)` is called for the things the page around it has to do: 'out', 'back',
- * 'pin', 'delete', 'opacity'. Formatting is done here, on the highlighted words when there are any.
+ * 'pin', 'top' (on top of every window, or on the desktop), 'delete', 'opacity'. Formatting is done here, on the highlighted words when there are any.
  */
 export function openMenu(host, at, paper, n, where, act, part = 'body') {
   closeMenu(host);
@@ -229,6 +229,8 @@ export function openMenu(host, at, paper, n, where, act, part = 'body') {
     sl.append(r, v);
   }
   const sep = document.createElement('div'); sep.className = 'nm-sep'; menu.append(sep);
+  // On the desktop (below his windows) by default; "Keep on top" floats it over everything, as notes used to (2026-11-30).
+  if (where === 'screen') btn(menu, 'mrow2', n.out?.top ? 'Keep on desktop' : 'Keep on top', () => { closeMenu(host); act('top', !n.out?.top); });
   if (where === 'screen') { btn(menu, 'mrow2', 'Pin', () => { closeMenu(host); act('pin'); }); btn(menu, 'mrow2', 'Click through', () => { closeMenu(host); act('through'); }); btn(menu, 'mrow2', 'Back to board', () => { closeMenu(host); act('back'); }); }
   else btn(menu, 'mrow2', 'Stick on screen', () => { closeMenu(host); act('out'); });
   btn(menu, 'mrow2 warn', 'Delete', () => { closeMenu(host); act('delete'); });

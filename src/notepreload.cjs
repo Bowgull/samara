@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('samara', {
   noteMenu: (open) => ipcRenderer.send('note:menu', open),
   noteOpacity: (n) => ipcRenderer.send('note:opacity', n),
   notePin: (on) => ipcRenderer.send('note:pin', on),
+  /** On top of every window (true), or on the desktop below them (false). */
+  noteTop: (on) => ipcRenderer.send('note:top', on),
   noteThrough: () => ipcRenderer.send('note:through'),
   noteBack: () => ipcRenderer.send('note:back'),
   noteDelete: () => ipcRenderer.send('note:delete'),

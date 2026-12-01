@@ -259,6 +259,7 @@ export function startNotes(o: NotesOpts): NotesHub {
   });
   ipcMain.on('note:opacity', (e, n) => { if (fromNote(e)) wins?.setOpacity(e.sender, Number(n)); });
   ipcMain.on('note:pin', (e, on) => { if (fromNote(e)) wins?.setPinned(e.sender, on === true); });
+  ipcMain.on('note:top', (e, on) => { if (fromNote(e)) wins?.setTop(e.sender, on === true); });
   ipcMain.on('note:through', (e) => { if (fromNote(e)) wins?.toggleThrough(e.sender); });
   ipcMain.on('note:back', (e) => { const v = fromNote(e); if (v) wins?.back(v.id); });
   ipcMain.on('note:delete', (e) => {
