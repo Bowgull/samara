@@ -11,6 +11,17 @@
 import { BrowserWindow, screen } from 'electron';
 import { SAFE_WEB_PREFERENCES, denyPermissions, lockDown } from './safety.ts';
 import type { NoteOut, NoteView } from './notes.ts';
+import { fitInto, freshScreen, placeNote, scrKey, type Scr } from './noteplace.ts';
+import { toBottom } from './winedge.ts';
+export { fitInto };
+
+/**
+ * The Mac's desktop layer for a note (2026-11-30): one above the desktop icons (kCGDesktopIconWindowLevel + 1), so above
+ * the wallpaper and ShrineDock's sky (kCGDesktopWindowLevel + 1) and below every ordinary window. Electron takes it as a
+ * level relative to the normal one (0). Measured: the window lands at layer -2147483602, the sky at -2147483622.
+ */
+export const DESK_LEVEL = -2147483602;
+const MAC = process.platform === 'darwin';
 
 /** The quick note's size (sheet 60 B-capture): small, the same note. */
 export const QUICK_W = 300, QUICK_H = 196;
@@ -26,7 +37,40 @@ export interface NoteWinHooks {
   cats(): string[];
 }
 
-type Entry = { w: BrowserWindow; note: NoteView; menu: boolean; through: boolean };
+type Entry = { w: BrowserWindow; note: NoteView; menu: boolean; through: boolean; up?: NodeJS.Timeout };
+
+/**
+ * A note's layer. 'top': over everything (the quick note, a note he floats on top). 'desk': on the desktop, below his
+ * windows (Mac: the desktop level, on every Space, out of Mission Control; PC: the bottom of the z-order). 'up': a desk
+ * note while he works in it or its menu is open, over his windows for the moment, settling back when he leaves it.
+ */
+function layer(w: BrowserWindow, l: 'top' | 'desk' | 'up'): void {
+  if (w.isDestroyed()) return;
+  if (l === 'top') {
+    w.setAlwaysOnTop(true, 'screen-saver');
+    if (MAC) w.setHiddenInMissionControl(false);
+    w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    return;
+  }
+  // Mac: floating, because an app that is not in front keeps its windows behind the front app's (a right-click, or
+  // opening it from his notes, does not bring Samara forward). It settles back when he leaves it.
+  if (l === 'up') { if (MAC) w.setAlwaysOnTop(true, 'floating'); else { w.setAlwaysOnTop(false); w.moveTop(); } return; }
+  if (MAC) {
+    w.setAlwaysOnTop(true, 'normal', DESK_LEVEL);
+    w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
+    w.setHiddenInMissionControl(true);
+  } else {
+    w.setAlwaysOnTop(false);
+    toBottom(w);
+  }
+}
+/** The screens as noteplace.ts wants them. */
+function screens(): { list: Scr[]; primary: number } {
+  try {
+    const list = screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, workArea: d.workArea, internal: d.internal }));
+    return { list, primary: screen.getPrimaryDisplay().id };
+  } catch { return { list: [], primary: 0 }; }
+}
 
 export class NoteWindows {
   private readonly wins = new Map<string, Entry>();
@@ -43,8 +87,7 @@ export class NoteWindows {
       title: 'Note', ...extra,
       webPreferences: { ...SAFE_WEB_PREFERENCES, preload: this.o.preloadPath, backgroundThrottling: false },
     });
-    w.setAlwaysOnTop(true, 'screen-saver');
-    w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    layer(w, 'top');
     lockDown(w.webContents);
     denyPermissions(w.webContents.session);
     return w;
@@ -103,16 +146,25 @@ export class NoteWindows {
   /** Open (or update) one note's window. A note out on a screen that is gone comes back onto the nearest one. */
   show(n: NoteView): BrowserWindow | null {
     if (!n.out) return null;
+    this.watchScreens();
     const o = onScreen(n.out);
     let v = this.wins.get(n.id);
     if (!v || v.w.isDestroyed()) {
       const w = this.frameless({ x: o.x - PAD, y: o.y - PAD, width: o.w + PAD * 2, height: o.h + PAD * 2 });
       void w.loadURL(`${this.o.origin}/note.html`);
-      w.once('ready-to-show', () => { if (!w.isDestroyed()) w.showInactive(); });
-      w.on('closed', () => { if (this.wins.get(n.id)?.w === w) this.wins.delete(n.id); });
+      w.once('ready-to-show', () => { if (w.isDestroyed()) return; w.showInactive(); const e = this.wins.get(n.id); if (e?.w === w && !e.note.out?.top) layer(w, 'desk'); });
+      w.on('closed', () => { const e = this.wins.get(n.id); if (e?.w === w) { if (e.up) clearTimeout(e.up); this.wins.delete(n.id); } });
+      // A desk note comes forward while he works in it, and settles back on the desktop when he leaves it.
+      w.on('focus', () => { const e = this.wins.get(n.id); if (e?.w !== w) return; if (e.up) { clearTimeout(e.up); e.up = undefined; } if (!e.note.out?.top) layer(w, 'up'); });
+      w.on('blur', () => { const e = this.wins.get(n.id); if (e?.w === w && !e.note.out?.top) layer(w, 'desk'); });
       v = { w, note: n, menu: false, through: false };
       this.wins.set(n.id, v);
-    } else v.note = n;
+      layer(w, n.out.top ? 'top' : 'desk');
+    } else {
+      const was = !!v.note.out?.top;
+      v.note = n;
+      if (was !== !!n.out.top && !v.w.isFocused()) layer(v.w, n.out.top ? 'top' : 'desk');
+    }
     const w = v.w;
     if (!v.menu && this.drag?.id !== n.id) {
       const b = { x: o.x - PAD, y: o.y - PAD, width: o.w + PAD * 2, height: o.h + PAD * 2 };
@@ -125,7 +177,28 @@ export class NoteWindows {
     return w;
   }
   /** Brought to the front (opened from the rail or his notes while already out). */
-  focus(id: string): boolean { const v = this.wins.get(id); if (!v || v.w.isDestroyed()) return false; v.w.showInactive(); v.w.moveTop(); return true; }
+  focus(id: string): boolean {
+    const v = this.wins.get(id);
+    if (!v || v.w.isDestroyed()) return false;
+    v.w.showInactive();
+    if (v.note.out?.top || v.w.isFocused()) { v.w.moveTop(); return true; }
+    // A desk note asked for (his notes, the rail): up where he can see it for a while, then back on the desktop
+    // unless he has clicked into it by then (its blur settles it then).
+    layer(v.w, 'up');
+    if (v.up) clearTimeout(v.up);
+    v.up = setTimeout(() => { v.up = undefined; if (!v.w.isDestroyed() && !v.w.isFocused() && !v.note.out?.top) layer(v.w, 'desk'); }, 12_000);
+    return true;
+  }
+
+  /** A screen plugged in, taken out or changed: every note goes back to its own screen, or stands in on the main one. */
+  private watching = false;
+  private watchScreens(): void {
+    if (this.watching) return;
+    this.watching = true;
+    let soon: NodeJS.Timeout | null = null;
+    const again = () => { if (soon) clearTimeout(soon); soon = setTimeout(() => { soon = null; for (const v of this.wins.values()) if (!v.w.isDestroyed()) this.show(v.note); }, 600); };
+    try { screen.on('display-added', again); screen.on('display-removed', again); screen.on('display-metrics-changed', again); } catch { /* no screens yet */ }
+  }
 
   /** Which note a page message came from. A page can only ever speak for its own note. */
   of(sender: Electron.WebContents): (Entry & { id: string }) | null {
@@ -146,7 +219,9 @@ export class NoteWindows {
     const v = this.wins.get(id);
     if (!v || v.w.isDestroyed() || !v.note.out || v.menu) return;
     const nb = v.w.getBounds();
-    const out: NoteOut = { ...v.note.out, x: nb.x + PAD, y: nb.y + PAD, w: nb.width - PAD * 2, h: nb.height - PAD * 2, ...patch };
+    let scr: string | undefined;
+    try { scr = scrKey(screen.getDisplayMatching(nb)); } catch { scr = v.note.out.scr; }
+    const out: NoteOut = { ...v.note.out, x: nb.x + PAD, y: nb.y + PAD, w: nb.width - PAD * 2, h: nb.height - PAD * 2, ...(scr ? { scr } : {}), ...patch };
     v.note = { ...v.note, out };
     this.o.place(id, out);
   }
@@ -181,6 +256,9 @@ export class NoteWindows {
     const needW = Math.max(o.w + PAD * 2, (at?.x ?? o.w) + MENU_W), needH = Math.max(o.h + PAD * 2, (at?.y ?? 0) + MENU_H);
     if (open) v.w.setBounds({ x: o.x - PAD, y: o.y - PAD, width: Math.min(needW, area.x + area.width - (o.x - PAD)), height: Math.min(needH, area.y + area.height - (o.y - PAD)) });
     else v.w.setBounds({ x: o.x - PAD, y: o.y - PAD, width: o.w + PAD * 2, height: o.h + PAD * 2 });
+    // A right-click does not bring a window forward on the Mac: a desk note's menu would open under his windows. Up
+    // while it is open; back on the desktop after, unless he is typing in it.
+    if (!o.top) layer(v.w, open || v.w.isFocused() ? 'up' : 'desk');
   }
 
   setOpacity(sender: Electron.WebContents, n: number): void {
@@ -196,6 +274,18 @@ export class NoteWindows {
     this.placeNow(v.id, { pinned: on });
     this.applyMouse(v.id);
     this.send(v.w, this.wins.get(v.id)!.note);
+  }
+  /** On top of every window, or back on the desktop (the note's menu). */
+  setTop(sender: Electron.WebContents, on: boolean): void {
+    const v = this.of(sender);
+    if (!v || !v.note.out) return;
+    const { top: _was, ...rest } = v.note.out;
+    void _was;
+    this.wins.get(v.id)!.note = { ...v.note, out: on ? { ...rest, top: true } : rest };
+    this.placeNow(v.id);
+    const e = this.wins.get(v.id)!;
+    layer(e.w, on ? 'top' : e.w.isFocused() ? 'up' : 'desk');
+    this.send(e.w, e.note);
   }
   /** Off the screen, back in his notes. */
   back(id: string): void {
@@ -213,24 +303,30 @@ export class NoteWindows {
   get count(): number { return this.wins.size; }
 }
 
-/** A note somewhere no screen is now (a monitor unplugged, the other machine's place): brought onto the nearest one. */
+/**
+ * Where a note is shown now (noteplace.ts placeNote): its own screen when that is here, else the main screen. A stand-in
+ * place is only shown, never saved, so the note goes home when its screen comes back.
+ */
 export function onScreen(o: NoteOut): NoteOut {
-  try {
-    const area = screen.getDisplayNearestPoint({ x: o.x + Math.round(o.w / 2), y: o.y + 10 }).workArea;
-    return { ...o, ...fitInto(o, area) };
-  } catch { return o; }
-}
-/** The pure part of onScreen: at least its top bar and 80 px of it inside the work area. */
-export function fitInto(o: { x: number; y: number; w: number; h: number }, a: { x: number; y: number; width: number; height: number }): { x: number; y: number } {
-  const x = Math.min(Math.max(o.x, a.x - o.w + 80), a.x + a.width - 80);
-  const y = Math.min(Math.max(o.y, a.y), a.y + a.height - 40);
-  return { x, y };
+  const { list, primary } = screens();
+  const p = placeNote(o, list, primary);
+  return { ...o, x: p.x, y: p.y, w: p.w, h: p.h };
 }
 
-/** A new note put out on the screen: near the middle of the screen the mouse is on, a little apart from the last one. */
+/**
+ * A new note put out on the screen: near the middle of the screen the mouse is on (never the laptop's own screen while
+ * another is plugged in), a little apart from the last one, on the desktop.
+ */
 export function freshOut(n: number): NoteOut {
   let area = { x: 0, y: 0, width: 1280, height: 800 };
-  try { area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea; } catch { /* the defaults */ }
+  let scr: string | undefined;
+  try {
+    const { list, primary } = screens();
+    const p = screen.getCursorScreenPoint();
+    const cur = list.find((d) => p.x >= d.bounds.x && p.x < d.bounds.x + d.bounds.width && p.y >= d.bounds.y && p.y < d.bounds.y + d.bounds.height) ?? null;
+    const d = freshScreen(cur, list, primary);
+    if (d) { area = d.workArea; scr = scrKey(d); }
+  } catch { /* the defaults */ }
   const step = (n % 6) * 28;
-  return { x: Math.round(area.x + area.width / 2 - 130 + step), y: Math.round(area.y + area.height * 0.25 + step), w: 260, h: 240, opacity: 1, pinned: false };
+  return { x: Math.round(area.x + area.width / 2 - 130 + step), y: Math.round(area.y + area.height * 0.25 + step), w: 260, h: 240, opacity: 1, pinned: false, ...(scr ? { scr } : {}) };
 }

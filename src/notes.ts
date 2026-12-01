@@ -7,6 +7,8 @@
 // notes on two machines without losing one: when and where a note was made, a clock stamp for sync, the stamps it
 // grew from, a deletion mark (Trash), and an anchor for a note pinned to words on a page.
 
+import { SCR_RE } from './noteplace.ts';
+
 export const BUILTIN_CATS = ['To-do', 'Idea', 'Reference', 'For Claude'] as const;
 export const MAX_OWN_CATS = 12;
 export const FONTS = ['figtree', 'caveat', 'patrick', 'cinzel', 'fell', 'elite', 'silk', 'vt', 'arcade'] as const;
@@ -17,7 +19,13 @@ export const HIST = 24;
 export const ID_RE = /^n[a-z0-9]{1,24}$/;
 
 export type Dev = 'pc' | 'mac';
-export interface NoteOut { x: number; y: number; w: number; h: number; opacity: number; pinned: boolean }
+/**
+ * Where a note sits on this machine's screen. `pinned`: held still, the mouse going through (the companion's pin).
+ * `top`: floating over every window, as notes used to; without it the note sits on the desktop, above the wallpaper (on
+ * the Mac, ShrineDock's sky) and below his windows (2026-11-30, "pinned to the sky"). `scr`: the screen it was left on
+ * (noteplace.ts scrKey), so it goes back there after a restart.
+ */
+export interface NoteOut { x: number; y: number; w: number; h: number; opacity: number; pinned: boolean; top?: true; scr?: string }
 export interface NotePlace { game: 'botw'; x: number; z: number }
 export interface NoteSrc { url: string; site: string }
 /** Words on a page a note is pinned to: the W3C text-quote selector (exact words, a little before and after). */
@@ -100,7 +108,8 @@ export function cleanOut(raw: unknown): NoteOut | undefined {
   const o = raw as Record<string, unknown>;
   const num = (v: unknown, lo: number, hi: number, d: number) => { const x = Number(v); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, Math.round(x))) : d; };
   return { x: num(o.x, -20000, 20000, 100), y: num(o.y, -20000, 20000, 100), w: num(o.w, 170, 900, 220), h: num(o.h, 120, 900, 170),
-    opacity: Math.max(0.25, Math.min(1, Number(o.opacity) || 1)), pinned: o.pinned === true };
+    opacity: Math.max(0.25, Math.min(1, Number(o.opacity) || 1)), pinned: o.pinned === true,
+    ...(o.top === true ? { top: true as const } : {}), ...(typeof o.scr === 'string' && SCR_RE.test(o.scr) ? { scr: o.scr } : {}) };
 }
 
 const STAMP_RE = /^\d{13}:\d{4}:(pc|mac)$/;

@@ -99,6 +99,7 @@ function showMenu(at, part) {
   const m = openMenu(document.body, at, paper, note, 'screen', (what, v) => {
     if (what === 'opacity') window.samara?.noteOpacity?.(v);
     else if (what === 'pin') window.samara?.notePin?.(true);
+    else if (what === 'top') window.samara?.noteTop?.(v === true);
     else if (what === 'through') window.samara?.noteThrough?.();
     else if (what === 'back') window.samara?.noteBack?.();
     else if (what === 'delete') window.samara?.noteDelete?.();
