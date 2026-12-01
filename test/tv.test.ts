@@ -58,3 +58,19 @@ test('sheet 99: each site\'s page becomes the link its TV app answers, and other
   assert.deepEqual(yt, [224, 3, 'L', 23, 127]);
   assert.deepEqual(tvSteps({ app: 'Netflix', link: 'N' }, { answerYouTube: true, pause: true }).map((x) => ('key' in x ? x.key : x.link)), [224, 3, 'N']);
 });
+
+// Sheet 125: the TV's last address is tried before the network search; a port nobody answers on says no, quickly.
+import { createServer } from 'node:net';
+import { reachable } from '../src/tv.ts';
+test('reachable: yes where something answers, no where nothing does, within its time', async () => {
+  const srv = createServer((s) => s.end());
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const port = (srv.address() as { port: number }).port;
+  assert.equal(await reachable('127.0.0.1', port), true);
+  srv.close();
+  await new Promise((r) => setTimeout(r, 50));
+  const t0 = Date.now();
+  assert.equal(await reachable('127.0.0.1', port, 500), false);
+  assert.ok(Date.now() - t0 < 900);
+  assert.equal(await reachable('', 8009), false);
+});

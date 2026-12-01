@@ -4,8 +4,12 @@ import { BrowserWindow, app, nativeImage, screen, shell } from 'electron';
 import path from 'node:path';
 import { SAFE_WEB_PREFERENCES, lockDown } from './safety.ts';
 import { run } from './page.ts';
-import { CastSession, DEFAULT_PLAYER, airplayNames, findRemoteTvs, findTvs } from './tv.ts';
-import { KEY, ensureCert, remote, startPairing } from './tvremote.ts';
+import { CastSession, DEFAULT_PLAYER, airplayNames, findRemoteTvs, findTvs, reachable, type CastTv } from './tv.ts';
+import { KEY, RemoteLink, ensureCert, remote, startPairing } from './tvremote.ts';
+import { TvRemoteWin, type RemoteAct } from './tvremotewin.ts';
+import { TvTabWin, handFileFrom } from './tvtabwin.ts';
+import { TvNowPlaying } from './tvnowplaying.ts';
+import { DRAINED, type TvCtl } from './notices.ts';
 import type { TvTarget } from './tvremote.ts';
 import { PAGE_VIDEO_JS, PAUSE_PAGE_JS, YOUTUBE_APP, YOUTUBE_NS, copyProtected, plainMedia, seekPageJs, tvAppLink, tvSteps, twitchMedia, twitchOf, youTubeId, youTubeOnTv } from './tvmedia.ts';
 import type { TvAppLink } from './tvmedia.ts';
@@ -17,7 +21,7 @@ import { FORM_EVERY_MS } from './claudekeep.ts';
 import { keep } from './mockhome.ts';
 import { sched } from './sched.ts';
 import type { SamaraBrowser, Tab, Pane } from './browser.ts';
-import { SAMARA_ICON, TV_VIDEO_SITE, newPane, isWeb, liveView, FLOAT_CHANNELS, bringFront, hostOf, TRAY_W } from './browser.ts';
+import { SAMARA_ICON, newPane, isWeb, liveView, FLOAT_CHANNELS, bringFront, hostOf, TRAY_W } from './browser.ts';
 
 export const TvPart = {
   async stremioHashes(this: SamaraBrowser): Promise<string[]> {
@@ -55,18 +59,21 @@ export const TvPart = {
 
   tvState(this: SamaraBrowser): Record<string, unknown> | null {
     const t = this.cur();
-    // Sheet 99: the TV icon sits in the bar on any page Samara can send (the Mac only: that is where his TV is)
-    const can = Boolean((process.platform === 'darwin' || this.o.tvAt) && t && isWeb(t.url) && !t.internal && (tvAppLink(t.url) || TV_VIDEO_SITE.test(hostOf(t.url)) || t.audible));
+    // Sheet 125: the TV icon sits in the bar on every web page (the Mac only: that is where the TV is); a video plays on
+    // the TV by itself, any other page goes as the tab.
+    const can = Boolean((process.platform === 'darwin' || this.o.tvAt) && t && isWeb(t.url) && !t.internal);
     if (!this.tv && !this.tvAsk && this.tvStep === null && !can) return null;
     const app = t ? tvAppLink(t.url)?.app ?? null : null;
-    return { kind: this.tv?.kind ?? null, name: this.tv?.name ?? this.tvName, title: this.tv?.title ?? '', site: this.tv?.site ?? hostOf(t?.url ?? ''), ask: this.tvAsk,
+    return { kind: this.tv?.kind ?? null, tab: this.tv?.tab ?? null, name: this.tv?.name ?? this.tvName, title: this.tv?.title ?? '', site: this.tv?.site ?? hostOf(t?.url ?? ''), ask: this.tvAsk,
       can, step: this.tvStep, app, toTv: Boolean(app || (t && !copyProtected(t.url))), linkErr: this.tvLinkErr };
   },
 
-  /** The linked TV and his two TV settings (answer YouTube's "Who's watching?", pause the video here). */
-  tvCfg(this: SamaraBrowser): { host: string; name: string; linked: boolean; answer: boolean; pause: boolean } {
+  /** The linked TV and the two TV settings (answer YouTube's "Who's watching?", pause the video here), and
+   *  (sheet 125) where its Google Cast answered last, tried first next time. */
+  tvCfg(this: SamaraBrowser): { host: string; name: string; linked: boolean; answer: boolean; pause: boolean; castHost: string; castPort: number } {
     const j = readJson<Record<string, unknown>>(this.tvFile, {});   // none yet: {}
-    return { host: typeof j.host === 'string' ? j.host : '', name: typeof j.name === 'string' ? j.name : '', linked: j.linked === true, answer: j.answer !== false, pause: j.pause !== false };
+    return { host: typeof j.host === 'string' ? j.host : '', name: typeof j.name === 'string' ? j.name : '', linked: j.linked === true, answer: j.answer !== false, pause: j.pause !== false,
+      castHost: typeof j.castHost === 'string' ? j.castHost : '', castPort: Number.isInteger(j.castPort) ? Number(j.castPort) : 8009 };
   },
 
   saveTvCfg(this: SamaraBrowser, c: ReturnType<SamaraBrowser['tvCfg']>): void { try { writeFileAtomic(this.tvFile, JSON.stringify(c)); } catch (e) { console.log('shell: TV: could not save its link: ' + (e as Error).message); } },
@@ -76,13 +83,25 @@ export const TvPart = {
     return { host: at ? at.host : host, ...(at ? { port: at.port, pairPort: at.pairPort } : {}), ...ensureCert(this.o.stateDir) };
   },
 
-  /** His TV on the network (the one named yeet if there are several), or the one he linked last time. */
+  /** The TV: the one linked, at its last address when it answers there (sheet 125: no search, seconds sooner), else
+   *  found on the network (the one named yeet if there are several). */
   async tvFind(this: SamaraBrowser): Promise<{ host: string; name: string } | null> {
     if (this.o.tvAt) return { host: this.o.tvAt.host, name: this.o.tvAt.name };
     const c = this.tvCfg();
+    if (c.host && c.linked && await reachable(c.host, 6466)) return { host: c.host, name: c.name || 'your TV' };
     const all = await findRemoteTvs().catch(() => []);
     const tv = all.find((x) => c.name && x.name === c.name) ?? all.find((x) => /yeet/i.test(x.name)) ?? all[0];
     return tv ?? (c.host ? { host: c.host, name: c.name || 'your TV' } : null);
+  },
+
+  /** The TV's Google Cast: where it answered last, else found on the network. */
+  async tvFindCast(this: SamaraBrowser): Promise<CastTv | null> {
+    const c = this.tvCfg();
+    if (c.castHost && await reachable(c.castHost, c.castPort)) return { name: c.name || 'your TV', host: c.castHost, port: c.castPort };
+    const tvs = await findTvs();
+    const tv = tvs.find((x) => c.name && x.name === c.name) ?? tvs.find((x) => /yeet/i.test(x.name)) ?? tvs[0] ?? null;
+    if (tv) this.saveTvCfg({ ...this.tvCfg(), castHost: tv.host, castPort: tv.port });
+    return tv;
   },
 
   tvRemoteRun(this: SamaraBrowser, steps: Parameters<typeof remote>[1]): Promise<void> { const c = this.tvCfg(); return remote(this.tvTarget(c.host), steps); },
@@ -90,30 +109,41 @@ export const TvPart = {
   setTvStep(this: SamaraBrowser, n: number | null): void { this.tvStep = n; this.sendTabs(); },
 
   /**
-   * Send to TV, one click on the TV icon (sheet 99): the TV's own app when the site has one, else just the video; a
-   * copy-protected site with neither sends the window. The icon fills as each step is done; the video here pauses once the TV has it; nothing fails silently.
+   * Send to TV, one click on the TV icon (sheet 99, sheet 125): the TV's own app when the site has one; else a video on
+   * the page plays on the TV by itself; else (no video, or one that is copy-protected) the tab goes. The icon fills as
+   * each step is done; the video here pauses once the TV has it; nothing fails silently; a second click while one is
+   * going does nothing.
    */
-  async tvSend(this: SamaraBrowser, t: Tab): Promise<void> {
+  tvSend(this: SamaraBrowser, t: Tab): Promise<void> { return this.tvGuard(() => this.tvSendNow(t)); },
+
+  /** One send at a time (sheet 125): a click while one is going does nothing; the icon's fill always ends. */
+  async tvGuard(this: SamaraBrowser, f: () => Promise<void>): Promise<void> {
+    if (this.tvBusy) return;
+    this.tvBusy = true;
+    try { await f(); } finally { this.tvBusy = false; if (this.tvStep !== null) this.setTvStep(null); }
+  },
+
+  async tvSendNow(this: SamaraBrowser, t: Tab): Promise<void> {
     const say = (s: string) => console.log(`shell: TV: ${s}`);
-    const wc = t.view?.webContents, live = Boolean(wc && !wc.isDestroyed());
-    const v = live ? await run<{ at: number } | null>(wc!, PAGE_VIDEO_JS, { ms: 1500, fallback: null }) : null;
-    const at = v?.at ?? 0;
-    const a = tvAppLink(t.url, at);
-    say(`send from ${hostOf(t.url)}: ${a ? 'the TV\'s ' + a.app : copyProtected(t.url) ? 'the whole window' : 'just the video'}`);
-    // A copy-protected site with no app on the TV cannot go on its own: the click sends the window instead.
-    if (!a) { if (copyProtected(t.url)) await this.tvWindow(t); else await this.tvVideo(t); return; }
     this.tvAsk = null; this.tvLinkErr = '';
     this.setTvStep(0);
+    const wc = t.view?.webContents, live = Boolean(wc && !wc.isDestroyed());
+    const v = live ? await run<{ src: string; at: number } | null>(wc!, PAGE_VIDEO_JS, { ms: 1500, fallback: null }) : null;
+    const at = v?.at ?? 0;
+    const a = tvAppLink(t.url, at);
+    const way = a ? 'the TV\'s ' + a.app : copyProtected(t.url) || !(v || youTubeId(t.url) || twitchOf(t.url)) ? 'the tab' : 'just the video';
+    say(`send from ${hostOf(t.url)}: ${way}`);
+    if (!a) { if (way === 'the tab') await this.tvWindow(t); else await this.tvVideo(t); return; }
     const tv = await this.tvFind();
     if (!tv) { say('no TV found'); this.tvName = 'your TV'; this.tvStep = null; this.tvAsk = 'asleep'; this.sendTabs(); return; }
     this.tvName = tv.name;
     const c = this.tvCfg();
     if (!c.linked || c.host !== tv.host) {
-      // the very first send: the TV shows its code, and the ask hangs from the TV icon for it
+      // the very first send: the TV shows its code, and the notice hangs from the TV icon for it
       this.saveTvCfg({ ...c, host: tv.host, name: tv.name, linked: false });
       try { this.tvPair?.close(); this.tvPair = await startPairing(this.tvTarget(tv.host)); }
       catch (e) { say('could not start linking: ' + (e as Error).message); this.tvStep = null; this.tvAsk = 'asleep'; this.sendTabs(); return; }
-      this.tvPending = { tab: t.id, a, at }; this.tvAsk = 'link'; this.sendTabs();
+      this.tvPending = { tab: t.id, a, at }; this.tvStep = null; this.tvAsk = 'link'; this.sendTabs();
       return;
     }
     await this.tvOpen(t.id, a);
@@ -157,25 +187,26 @@ export const TvPart = {
   },
 
   /**
-   * Just the video (Stremio, YouTube, Twitch, any plain video). The TV plays it by itself, so his TV remote
+   * Just the video (Stremio, YouTube, Twitch, any plain video). The TV plays it by itself, so the TV remote
    * works and the Mac is free; the tab's own video pauses where it was. A page that plays from inside itself has nothing
-   * to send on its own: Samara says so and offers the whole window.
+   * to send on its own: the tab goes instead, and a small notice says why (sheet 125).
    */
   async tvVideo(this: SamaraBrowser, t: Tab): Promise<void> {
     const wc = t.view?.webContents;
-    // Every step goes in the log (2026-10-27: "nothing" happened, and nothing said why), and no way out is
+    // Every step goes in the log (2026-10-27: nothing happened, and nothing said why), and no way out is
     // silent any more.
     const say = (s: string) => console.log(`shell: TV: ${s}`);
     say(`just the video from ${hostOf(t.url)} (tab ${t.lent ? 'in the pop-out' : t.view ? 'live' : 'asleep'})`);
     // A YouTube video goes by its address alone, so an asleep tab (as every tab is after an update) sends too.
     const live = Boolean(wc && !wc.isDestroyed());
-    if (!isWeb(t.url) || (!live && !youTubeId(t.url))) { say('no live page to send'); this.note('', { kind: 'bad', from: 'menu', icon: 'tv', kick: 'The TV', title: 'No video playing', rows: [{ g: 'Do this', v: 'Play it, then send it again.' }] }); return; }
+    if (!isWeb(t.url) || (!live && !youTubeId(t.url))) { say('no live page to send'); this.note('', { kind: 'bad', from: 'tv', icon: 'tv', kick: 'The TV', title: 'No video playing', rows: [{ g: 'Do this', v: 'Play it, then send it again.' }] }); return; }
     await this.tvOff(false);
-    const tvs = await findTvs();
-    say(`found ${tvs.map((x) => x.name).join(', ') || 'no TV'}`);
-    const tv = tvs.find((x) => /yeet/i.test(x.name)) ?? tvs[0];
-    if (!tv) { this.note('', { kind: 'bad', from: 'menu', icon: 'tv', kick: 'The TV', title: 'Didn\u2019t answer', rows: [{ g: 'Try', v: 'Turn it on, then try again. The whole window works with it asleep.' }], keys: [{ label: 'Try again', act: 'retry' }, { label: 'Close', act: 'ok', plain: true }] }, (act) => { if (act === 'retry') void this.tvAct('retry'); }); return; }
+    if (this.tvStep === null) this.setTvStep(0);
+    const tv = await this.tvFindCast();
+    say(`found ${tv?.name ?? 'no TV'}`);
+    if (!tv) { this.tvStep = null; this.tvAsk = 'asleep'; this.sendTabs(); return; }
     this.tvName = tv.name;
+    this.setTvStep(1);
     const v = live ? await run<{ src: string; at: number; live: boolean; paused: boolean; poster: string; title: string } | null>(wc!, PAGE_VIDEO_JS, { ms: 2000, fallback: null }) : null;
     const title = (t.title || v?.title || '').slice(0, 200), site = hostOf(t.url);
     const cast = new CastSession(tv);
@@ -184,8 +215,9 @@ export const TvPart = {
       if (yt) {
         say(`YouTube video ${yt}`);
         await cast.open(YOUTUBE_APP);
+        this.setTvStep(2);
         say('YouTube opened on the TV');
-        // YouTube starting from cold takes longer than a few seconds to answer (the TV, 2026-10-27: it gave up at 8 s),
+        // YouTube starting from cold takes longer than a few seconds to answer (2026-10-27: it gave up at 8 s),
         // and a question asked before it is ready goes unheard: asked again every 1.5 s, for up to 25 s.
         const screen = await new Promise<string>((res, rej) => {
           const ask = setInterval(() => cast.appSend(YOUTUBE_NS, { type: 'getMdxSessionStatus' }), 1500);
@@ -199,79 +231,186 @@ export const TvPart = {
         if (why) throw new Error(why);
       } else {
         const media = twitchOf(t.url) ? await twitchMedia(t.url, title, v?.at ?? 0) : plainMedia(v ? { ...v, title } : null);
-        if (!media) { cast.close(); this.note('', { kind: 'bad', from: 'menu', icon: 'tv', kick: 'The TV', title: 'Only as the whole window', rows: [{ g: 'Why', v: 'This page plays its video from inside itself.' }], keys: [{ label: 'Send window', act: 'window' }, { label: 'Close', act: 'ok', plain: true }] }, (act) => { if (act === 'window') void this.tvAct('send:window'); }); return; }
+        if (!media) {
+          cast.close(); say('no address to send: the tab goes');
+          this.tvStep = null;
+          this.note('', { kind: 'done', from: 'tv', icon: 'tv', kick: tv.name, title: 'Showing it as the tab', rows: [{ g: 'Why', v: 'Samara couldn’t find the video on this page, so the whole tab went.' }], keys: [{ label: 'Got it', act: 'ok' }] });
+          await this.tvWindow(t);
+          return;
+        }
         await cast.open(DEFAULT_PLAYER);
+        this.setTvStep(2);
         await cast.load(media);
       }
-    } catch (e) { cast.close(); say(`failed: ${(e as Error).message}`); this.note('', { kind: 'bad', from: 'menu', icon: 'tv', kick: tv.name, title: 'Could not play it', rows: [{ g: 'Why', v: (e as Error).message }] }); return; }
+    } catch (e) { cast.close(); say(`failed: ${(e as Error).message}`); this.tvStep = null; this.sendTabs(); this.note('', { kind: 'bad', from: 'tv', icon: 'tv', kick: tv.name, title: 'Could not play it', rows: [{ g: 'Why', v: (e as Error).message }] }); return; }
     if (live) void run(wc!, PAUSE_PAGE_JS, { fallback: null });
     this.tv = { kind: 'video', tab: t.id, name: tv.name, title, site, cast };
+    this.tvStep = null;
     cast.on('ended', () => { if (this.tv?.cast === cast) { this.tv = null; this.tvAsk = null; this.sendTabs(); } });
     this.sendTabs();
   },
 
   /**
-   * The whole window (it fills the TV and the sound plays there). The Mac must use yeet as a second screen,
-   * which only he can turn on, once; Samara finds that screen by the TV's AirPlay name and moves this window onto it.
+   * The tab (sheet 125): only that tab goes to the TV, in its own window on the TV's screen (the Mac uses
+   * the TV as a second screen, turned on by hand, once; Samara finds that screen by the TV's AirPlay name). It
+   * is lent like the pop-out's tab: the same page, nothing reloaded; the tab here shows that it is on the TV.
    */
   async tvWindow(this: SamaraBrowser, t: Tab): Promise<void> {
-    const w = this.win;
-    if (!w || w.isDestroyed()) return;
-    if (this.tv?.kind === 'window') return;
-    const names = await airplayNames();
-    if (names.length) this.tvName = names.find((n) => /yeet/i.test(n)) ?? names[0]!;
-    const shown = screen.getAllDisplays().find((d) => !d.internal && names.some((n) => d.label.toLowerCase().includes(n.toLowerCase())));
-    if (!shown) { this.tvAsk = 'setup'; this.sendTabs(); return; }
+    if (this.tv?.kind === 'window' && this.tv.tab === t.id) return;
+    let shown: Electron.Display | null | undefined;
+    if (this.o.tvScreen) { shown = this.o.tvScreen(); this.tvName = this.o.tvAt?.name ?? this.tvName; }
+    else {
+      const names = await airplayNames();
+      if (names.length) this.tvName = names.find((n) => /yeet/i.test(n)) ?? names[0]!;
+      shown = screen.getAllDisplays().find((d) => !d.internal && names.some((n) => d.label.toLowerCase().includes(n.toLowerCase())));
+    }
+    if (!shown) { this.tvStep = null; this.tvAsk = 'setup'; this.sendTabs(); return; }
     await this.tvOff(false);
-    if (this.active !== t.id) this.activate(t.id);
-    const back = w.isFullScreen() ? null : w.getBounds();
-    if (w.isFullScreen()) w.setFullScreen(false);
-    w.setBounds(shown.bounds);
-    setTimeout(() => { if (!w.isDestroyed()) w.setFullScreen(true); }, 300);
-    this.tv = { kind: 'window', tab: t.id, name: this.tvName, title: (t.title || '').slice(0, 200), site: hostOf(t.url), ...(back ? { back } : {}), win: w };
-    this.tvAsk = null;
+    // an asleep tab wakes first (a page is needed to lend)
+    if (!t.view) { this.activate(t.id); for (let i = 0; i < 40 && !t.view; i++) await new Promise((r) => setTimeout(r, 100)); }
+    const lent = this.lend(t.id);
+    if (!lent) { console.log('shell: TV: this tab could not go (no live page)'); this.tvStep = null; this.note('', { kind: 'bad', from: 'tv', icon: 'tv', kick: this.tvName, title: 'This tab couldn\u2019t go', rows: [{ g: 'Try', v: 'Open the page again, then send it.' }] }); return; }
+    t.lentTv = true;
+    const tabWin = new TvTabWin({ origin: this.o.origin, display: shown, view: lent.view, handFile: handFileFrom(this.o.preloadPath) });
+    tabWin.onGone = () => { if (this.tv?.tabWin === tabWin) void this.tvOff(true); };
+    console.log(`shell: TV: the tab is on ${this.tvName}`);
+    this.tv = { kind: 'window', tab: t.id, name: this.tvName, title: (t.title || '').slice(0, 200), site: hostOf(t.url), tabWin };
+    this.tvAsk = null; this.tvStep = null;
     this.sendTabs();
   },
 
-  /** The TV ask's keys, from the frame only (browseripc). */
+  /** The TV's keys, from the frame (browseripc) and from the TV's notice. */
   async tvAct(this: SamaraBrowser, act: string): Promise<void> {
     const t = this.cur();
-    // Sheet 99 : Send to TV plays the show or video on the TV by
-    // itself (the TV's own app when the site has one, else just the video); Send window shows this whole window there.
+    // Sheet 125: one click, no other ways to pick . The tab menu's ways stay for the ··· menu.
     if (act === 'send') { if (t) void this.tvSend(t); return; }
-    if (act === 'send:window') { if (t) void this.tvWindow(t); return; }
+    if (act === 'send:window') { if (t) void this.tvGuard(() => this.tvWindow(t)); return; }
     if (act === 'settings') { this.openSettings('tv'); return; }
     if (act.startsWith('code:')) { void this.tvCode(act.slice(5)); return; }
+    if (act.startsWith('tv:')) { await this.tvControl(act.slice(3)); return; }
     if (act === 'retry') { this.tvAsk = null; this.sendTabs(); if (t) void this.tvSend(t); return; }
     if (act === 'nolink') { this.tvPair?.close(); this.tvPair = null; this.tvPending = null; this.tvAsk = null; this.tvStep = null; this.tvLinkErr = ''; this.sendTabs(); return; }
     if (act === 'open') { this.tvAsk = this.tv ? 'playing' : null; this.sendTabs(); }
-    else if (act === 'close') { this.tvAsk = null; this.sendTabs(); }
+    else if (act === 'close' || act === 'ok' || act === DRAINED) { if (this.tvAsk !== 'link') { this.tvAsk = null; this.sendTabs(); } }
     else if (act === 'displays') { this.tvAsk = null; this.sendTabs(); void shell.openExternal('x-apple.systempreferences:com.apple.Displays-Settings.extension'); }
-    else if (act === 'back') await this.tvOff(true);
-    else if (act === 'stop') await this.tvOff(false);
+    else if (act === 'back') await this.tvOff(true, 'home');
+    // Sheet 125 : Stop asks each time where the TV goes, its home or off.
+    else if (act === 'stop') { if (this.tv) { this.tvAsk = 'stopask'; this.sendTabs(); } }
+    else if (act === 'stop:home') await this.tvOff(false, 'home');
+    else if (act === 'stop:off') await this.tvOff(false, 'off');
   },
 
-  /** Off the TV: back into the tab where it left off (paused), or the window back to its size on the Mac. */
-  async tvOff(this: SamaraBrowser, bringBack: boolean): Promise<void> {
+  /**
+   * Off the TV: back into the tab where it left off (paused), or the window back to its size on the Mac; then (sheet
+   * 125) the TV to its home or off, through its remote service when Samara is linked.
+   */
+  async tvOff(this: SamaraBrowser, bringBack: boolean, after?: 'home' | 'off'): Promise<void> {
     const tv = this.tv;
     this.tv = null; this.tvAsk = null;
-    if (!tv) return;
+    if (!tv) { this.sendTabs(); return; }
     if (tv.kind === 'app') {
-      // In the TV's own app: Samara cannot read where it got to, so Stop just takes the TV back to its home.
-      if (!bringBack) void this.tvRemoteRun([{ key: KEY.HOME }]).catch(() => null);
+      // In the TV's own app Samara cannot read where it got to: bringing it back opens the tab where it was here.
       if (bringBack) this.activate(tv.tab);
     } else if (tv.kind === 'video' && tv.cast) {
       const at = bringBack ? await tv.cast.where() : 0;
       tv.cast.stop();
       const wc = this.tabs.find((x) => x.id === tv.tab)?.view?.webContents;
       if (bringBack && wc && !wc.isDestroyed()) { void run(wc, seekPageJs(at), { fallback: null }); this.activate(tv.tab); }
-    } else if (tv.kind === 'window' && tv.win && !tv.win.isDestroyed()) {
-      const w = tv.win;
-      const done = () => { if (!w.isDestroyed() && tv.back) w.setBounds(tv.back, true); };
-      if (w.isFullScreen()) { w.once('leave-full-screen', () => setTimeout(done, 200)); w.setFullScreen(false); } else done();
+    } else if (tv.kind === 'window' && tv.tabWin) {
+      // the tab comes home, as it was (its zoom, no big pointer), into its place in Samara
+      const v = tv.tabWin.release();
+      const t = this.tabs.find((x) => x.id === tv.tab);
+      if (t) t.lentTv = false;
+      if (v) this.giveBack(tv.tab, v);
+      if (bringBack && t) this.activate(t.id);
     }
+    if (after && this.tvCfg().linked) void this.tvRemoteRun([{ key: after === 'off' ? KEY.POWER : KEY.HOME }]).catch((e) => console.log('shell: TV: could not ' + (after === 'off' ? 'turn it off' : 'go home') + ': ' + (e as Error).message));
     this.sendTabs();
   },
+
+  tvNowSync(this: SamaraBrowser): void {
+    this.tvRemoteSync();
+    const tv = this.tv;
+    if (!tv || tv.kind === 'window' || process.platform !== 'darwin') { this.tvNow?.hide(); return; }
+    this.tvNow ??= new TvNowPlaying({ preloadPath: path.join(path.dirname(this.o.preloadPath), 'tvnowplayingpreload.cjs'),
+      onKey: (k) => { console.log('shell: TV: media key ' + k); void this.tvControl(k); } });
+    this.tvNow.show({ title: tv.title || tv.site, artist: `On ${tv.name}`, album: tv.app ?? tv.site, playing: tv.cast ? tv.cast.playing : null });
+  },
+
+  /** Sheet 125: the panel's controls for what is on the TV: where a video is and how long (the TV's own apps cannot say). */
+  tvCtl(this: SamaraBrowser): TvCtl | undefined {
+    const tv = this.tv;
+    if (!tv || tv.kind === 'window') return undefined;
+    const remote = this.tvCfg().linked || Boolean(this.o.tvAt);
+    if (tv.kind === 'video' && tv.cast) return { at: tv.cast.at, len: tv.cast.len, time: tv.cast.len > 0, playing: tv.cast.playing, remote };
+    return { at: 0, len: 0, time: false, playing: null, remote };
+  },
+
+  tvCtlRefresh(this: SamaraBrowser): void {
+    const n = this.tvNotice, c = this.tvCtl();
+    if (n && n.ask === 'playing' && c) this.notices.update(n.id, { tvctl: c });
+    // The Mac's Now Playing follows too (2026-12-01): paused or played from the TV or the panel, F8 still knows which.
+    // tvNowSync keeps the remote window in step as before, and sends macOS nothing when nothing changed.
+    this.tvNowSync();
+  },
+
+  /** A key on the TV at once, over the link kept open (the remote service; Samara linked once). */
+  tvKey(this: SamaraBrowser, k: number): void {
+    const c = this.tvCfg(), to = this.o.tvAt ? `${this.o.tvAt.host}:${this.o.tvAt.port}` : c.host;
+    if (!c.linked && !this.o.tvAt) { console.log('shell: TV: not linked, the key waits for the first Send to TV'); return; }
+    if (!this.tvLink || this.tvLinkTo !== to) {
+      this.tvLink?.close();
+      this.tvLink = new RemoteLink(this.tvTarget(c.host)); this.tvLinkTo = to;
+      this.tvLink.onFail = (why) => { console.log('shell: TV: the remote link went: ' + why); if (/turned Samara away/.test(why)) this.saveTvCfg({ ...this.tvCfg(), linked: false }); };
+    }
+    this.tvLink.key(k);
+  },
+
+  tvRemoteOpen(this: SamaraBrowser): void {
+    this.tvRemote ??= new TvRemoteWin({ origin: this.o.origin, preloadPath: path.join(path.dirname(this.o.preloadPath), 'tvremotepreload.cjs'),
+      spotFile: path.join(this.o.stateDir, 'tv-remote-window.json'),
+      near: () => { const w = this.win; if (!w || w.isDestroyed()) return null; const b = w.getBounds(); return { x: b.x + b.width - 260, y: b.y + 90 }; },
+      onAct: (a) => this.tvRemoteAct(a) });
+    this.tvRemote.open();
+    this.tvRemoteSync();
+  },
+
+  tvRemoteAct(this: SamaraBrowser, a: RemoteAct): void {
+    const pad: Partial<Record<RemoteAct, number>> = { up: KEY.UP, down: KEY.DOWN, left: KEY.LEFT, right: KEY.RIGHT, ok: KEY.OK, back: KEY.BACK, home: KEY.HOME };
+    if (a === 'more') { this.openSettings('tv'); return; }
+    if (pad[a] !== undefined) { this.tvKey(pad[a]!); return; }
+    void this.tvControl(a);
+  },
+
+  tvRemoteSync(this: SamaraBrowser): void {
+    if (!this.tvRemote) return;
+    const tv = this.tv, c = this.tvCtl();
+    this.tvRemote.update({ tv: tv?.name ?? this.tvCfg().name ?? this.tvName, title: tv?.title ?? '', app: tv?.app ?? tv?.site ?? '', at: c?.at ?? 0, len: c?.len ?? 0, time: c?.time ?? false, playing: c?.playing ?? null });
+  },
+
+  /**
+   * Sheet 125: the panel's keys. A video the TV plays by itself is steered over Google Cast (play, pause, seek, its
+   * volume); the TV's own apps through its remote service (media keys, volume keys), linked once.
+   */
+  async tvControl(this: SamaraBrowser, what: string): Promise<void> {
+    const tv = this.tv;
+    if (!tv) return;
+    const linked = this.tvCfg().linked;
+    if (what === 'remote') { this.tvRemoteOpen(); return; }
+    const key = (k: number) => this.tvKey(k);
+    if (tv.kind === 'video' && tv.cast) {
+      const c = tv.cast;
+      if (what === 'pause') c.pause(); else if (what === 'play') c.play(); else if (what === 'toggle') { if (c.playing) c.pause(); else c.play(); }
+      else if (what === 'back10') c.seek(c.at - 10); else if (what === 'fwd10') c.seek(c.at + 10);
+      else if (what === 'voldown' || what === 'volup') { if (linked) key(what === 'volup' ? KEY.VOLUME_UP : KEY.VOLUME_DOWN); else c.volume(what === 'volup' ? 0.05 : -0.05); }
+      setTimeout(() => { void c.where().then(() => this.tvCtlRefresh()); }, 400);
+      return;
+    }
+    if (!linked && !this.o.tvAt) return;
+    const k = ({ pause: KEY.PAUSE, play: KEY.PLAY, toggle: KEY.PLAY_PAUSE, back10: KEY.REWIND, fwd10: KEY.FAST_FORWARD, voldown: KEY.VOLUME_DOWN, volup: KEY.VOLUME_UP } as Record<string, number>)[what];
+    if (k) key(k);
+  },
+
 
   raiseTray(this: SamaraBrowser): void {
     if (this.trayOn && this.trayV && this.win && !this.win.isDestroyed()) this.win.contentView.addChildView(this.trayV);

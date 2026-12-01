@@ -78,7 +78,7 @@ html.float .loading,html.float .body3,html.float .railhandle,html.float .linkpee
 html.float .band{visibility:hidden;background:none !important;border-color:transparent !important;box-shadow:none !important;-webkit-app-region:no-drag !important}
 html.float .band *{-webkit-app-region:no-drag !important}
 html.float #menu,html.float #markpanel,html.float #sitepanel,html.float #dltray,html.float #uptray,html.float #updone,html.float #upcheck,html.float #plantray{visibility:visible}
-html.float #vaultchip,html.float #afsavechip,html.float #sharechip,html.float #tvchip{display:none !important}
+html.float #vaultchip,html.float #afsavechip,html.float #sharechip{display:none !important}
 /* ---- the band, once its layer has loaded: its own copies of the panels are never drawn (they are under the page) */
 html.floated:not(.float) #menu,html.floated:not(.float) #markpanel,html.floated:not(.float) #sitepanel,html.floated:not(.float) #dltray,
 html.floated:not(.float) #uptray,html.floated:not(.float) #updone,html.floated:not(.float) #upcheck,html.floated:not(.float) #plantray{display:none !important}
@@ -177,12 +177,6 @@ html.solo .band .lantern{display:none}
 html.sbdrag,html.sbdrag *{cursor:col-resize !important}
 /* While two pages show, the page area itself steps back: the wood shows in the gap, and each page carries its own edge. */
 .pg3.sbon{background:transparent !important;box-shadow:none !important;overflow:visible}
-
-/* ---- sheet 121 (6): the sound mark, a gold speaker on the folded tab handle's top corner (the handle is untouched) */
-.hnd .sndmark{position:absolute;left:16px;top:66px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;pointer-events:none;z-index:2;
-  background:linear-gradient(180deg,#FFE096,#FFC43C 60%,#C98C14);box-shadow:0 0 0 2px var(--outline),0 0 12px rgba(255,196,60,.7)}
-.hnd .sndmark[hidden],body.rail-out .hnd .sndmark{display:none}
-.hnd .sndmark svg{display:block}
 
 /* ---- sheet 123 (2026-11-25): the bar grows. Typing, it keeps its resting width and centre (it grows down, not
    sideways); open, its bottom is square and its outline stops there, so the list layer below carries it on with no

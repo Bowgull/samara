@@ -354,7 +354,10 @@ export const ThingsPart = {
     this.inTab(this.tabs[i]!);
     const at = this.paneTabs().indexOf(this.tabs[i]!);
     // A tab playing in the popout comes back first, so its page is closed here and nowhere else.
-    if (this.tabs[i]!.lent) this.onReclaim?.();
+    // A tab on the TV (sheet 125) comes back from its TV window instead, so that window and the TV's controls go with it.
+    const ct = this.tabs[i]!;
+    if (ct.lentTv && this.tv?.kind === 'window' && this.tv.tab === id) void this.tvOff(false);
+    else if (ct.lent) this.onReclaim?.();
     // Sheet 115: he closed one of Claude's tabs himself: Claude is told with its next step, never a silent disappearance.
     if (this.tabs[i]!.claude && !this.jobClosing.delete(id)) {
       const dp = this.driver.pageOfTab(id), dj = dp ? this.driver.job(dp.job) : undefined;
@@ -394,8 +397,7 @@ export const ThingsPart = {
     else if (act === 'mute') { t.muted = !t.muted; t.view?.webContents.setAudioMuted(t.muted); this.changed(); }
     else if (act === 'reload') { if (t.view && !t.crashed) t.view.webContents.reload(); else if (t.id === this.active) this.act('reload'); }
     else if (act === 'newwindow') this.newWindowFor(id);
-    else if (act === 'tvwindow') void this.tvWindow(t);
-    else if (act === 'tvvideo') void this.tvVideo(t);
+    else if (act === 'tvwindow' || act === 'tvvideo') void this.tvGuard(() => (act === 'tvwindow' ? this.tvWindow(t) : this.tvVideo(t)));
     else if (act === 'pin' || act === 'unpin') { t.pinned = act === 'pin'; t.lastSeen = Date.now(); this.changed(); }
     // TONIGHT on a faded tab: he wants it kept, so it counts as seen now.
     else if (act === 'keep') { t.lastSeen = Date.now(); this.changed(); }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { KEY, ensureCert, remote, startPairing, opensslBin } from '../src/tvremote.ts';
+import { KEY, RemoteLink, ensureCert, remote, startPairing, opensslBin } from '../src/tvremote.ts';
 import { FakeTv } from './faketv.ts';
 
 const fresh = () => ensureCert(mkdtempSync(path.join(os.tmpdir(), 'tvr-')));
@@ -63,4 +63,31 @@ test('openssl: the Mac\'s own; on the PC, the one Git for Windows ships, else th
     assert.equal(opensslBin({}, (f) => f === '/usr/bin/openssl'), '/usr/bin/openssl');
     assert.equal(opensslBin({}, () => false), 'openssl');
   }
+});
+
+// Sheet 125: the remote window's link stays open: keys pressed before it is ready go in order, the next ones at once.
+test('the remote link: early keys wait and go in order, later keys go at once on the same link', async () => {
+  const tv = await new FakeTv().start();
+  try {
+    const t = { host: '127.0.0.1', pairPort: tv.pairPort, port: tv.remotePort, ...fresh() };
+    const p = await startPairing(t); await p.finish(tv.shownCode!);
+    const l = new RemoteLink(t);
+    l.key(KEY.UP); l.key(KEY.OK);
+    const end = Date.now() + 4000; while (tv.keys.length < 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+    const t0 = Date.now();
+    l.key(KEY.BACK);
+    while (tv.keys.length < 3 && Date.now() < t0 + 2000) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(tv.keys, [KEY.UP, KEY.OK, KEY.BACK]);
+    assert.ok(Date.now() - t0 < 300, 'a key on an open link goes at once');
+    l.close();
+  } finally { tv.stop(); }
+});
+test('the remote link: an unlinked Samara is told it was turned away', async () => {
+  const tv = await new FakeTv().start();
+  try {
+    const l = new RemoteLink({ host: '127.0.0.1', port: tv.remotePort, ...fresh() });
+    const why = await new Promise<string>((r) => { l.onFail = r; l.key(KEY.OK); setTimeout(() => r('no word'), 4000); });
+    assert.match(why, /turned Samara away|reset|socket|ECONN|alert|certificate/i);
+    l.close();
+  } finally { tv.stop(); }
 });

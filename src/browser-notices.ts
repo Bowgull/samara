@@ -131,6 +131,8 @@ export const NoticesPart = {
   /** A button on the notice. The TV's code is checked without the notice going (a wrong code stays, and shakes). */
   noticeAct(this: SamaraBrowser, id: number, act: string, value?: string): void {
     if (act === 'code') { if (this.tvNotice?.id === id && typeof value === 'string') void this.tvAct('code:' + value.slice(0, 6)); return; }
+    // Sheet 125: the TV's controls act without the notice going (it stays open while the TV is steered).
+    if (act.startsWith('tv:')) { if (this.tvNotice?.id === id && this.tvNotice.ask === 'playing') void this.tvAct(act.slice(0, 20)); return; }
     this.notices.answer(id, act.slice(0, 40), typeof value === 'string' ? value.slice(0, 200) : undefined);
   },
 
@@ -142,21 +144,34 @@ export const NoticesPart = {
     if (act === 'drag') this.dlDrag(sender, id); else this.dlAct('open', id);
   },
 
-  /** The TV's asks follow tvAsk: link (the code), asleep, setup; playing stays in the TV's own chip. */
+  /** The TV's notice follows tvAsk (sheet 125: one carved-wood look, hung from the TV icon): what is playing there,
+   *  Stop's question, the link code, the TV that did not wake, the once-only second-screen setting. */
   tvNoticeSync(this: SamaraBrowser): void {
-    const ask = this.tvAsk === 'playing' ? null : this.tvAsk, err = this.tvLinkErr, had = this.tvNotice;
+    this.tvNowSync();
+    // Sheet 125: while the panel is open over a video the TV plays by itself, where it is is asked every second.
+    const tick = this.tvAsk === 'playing' && this.tv?.kind === 'video';
+    if (tick && !this.tvTick) this.tvTick = setInterval(() => { void this.tv?.cast?.where().then(() => this.tvCtlRefresh()); }, 1000);
+    else if (!tick && this.tvTick) { clearInterval(this.tvTick); this.tvTick = null; }
+    const ask = this.tvAsk === 'playing' && !this.tv ? null : this.tvAsk, err = this.tvLinkErr, had = this.tvNotice;
     if (had && had.ask !== ask) { this.tvNotice = null; this.notices.drop(had.id); }
     if (!ask) return;
     if (had && had.ask === ask) { if (had.err !== err) { had.err = err; this.notices.update(had.id, { err: err.slice(0, 200) }); } return; }
     const name = this.tv?.name ?? this.tvName ?? 'your TV', Name = name === 'your TV' ? 'Your TV' : name;
-    const n: NoticeIn = ask === 'link'
-      ? { kind: 'need', from: 'menu', icon: 'tv', kick: Name, title: 'Link Samara to it', rows: [{ g: '', v: 'Type the code your TV is showing. Only this once.' }], code: true, ...(err ? { err } : {}),
-        keys: [{ label: 'Link', act: 'code' }, { label: 'Not now', act: 'nolink', plain: true }] }
-      : ask === 'asleep'
-        ? { kind: 'bad', from: 'menu', icon: 'tv', kick: Name, title: 'Didn\u2019t wake up', rows: [{ g: 'Try', v: 'Turn it on with its remote, then try again. Or send this window, which works with the TV asleep.' }],
-          keys: [{ label: 'Try again', act: 'retry' }, { label: 'Send window', act: 'send:window', plain: true }, { label: 'Close', act: 'close', plain: true }] }
-        : { kind: 'need', from: 'menu', icon: 'tv', kick: Name, title: 'Show this window there?', rows: [{ g: 'Once only', v: `Your Mac needs ${name} as a second screen. Samara opens the place to turn it on.` }],
-          keys: [{ label: 'Open Displays', act: 'displays' }, { label: 'Not now', act: 'close', plain: true }] };
+    const on = this.tv, page = on?.kind === 'window';
+    const n: NoticeIn = ask === 'playing' && on
+      ? { kind: 'done', from: 'tv', icon: 'tv', kick: Name, title: page ? `This tab is on ${name}` : `Playing on ${name}`, rows: [{ g: on.site ? `From ${on.site}` : '', v: on.title || on.site }], ...(this.tvCtl() ? { tvctl: this.tvCtl()! } : {}),
+        keys: [{ label: 'Bring it back', act: 'back' }, { label: 'Stop', act: 'stop', plain: true }] }
+      : ask === 'stopask'
+        ? { kind: 'need', from: 'tv', icon: 'tv', kick: Name, title: 'Done watching?', rows: [{ g: name, v: 'Go to the TV\u2019s home, or turn it off.' }],
+          keys: [{ label: 'TV home', act: 'stop:home' }, { label: 'Turn TV off', act: 'stop:off', plain: true }] }
+        : ask === 'link'
+          ? { kind: 'need', from: 'tv', icon: 'tv', kick: Name, title: 'Link Samara to it', rows: [{ g: '', v: 'Type the code your TV is showing. Only this once.' }], code: true, ...(err ? { err } : {}),
+            keys: [{ label: 'Link', act: 'code' }, { label: 'Not now', act: 'nolink', plain: true }] }
+          : ask === 'asleep'
+            ? { kind: 'bad', from: 'tv', icon: 'tv', kick: Name, title: 'Didn\u2019t wake up', rows: [{ g: 'Try', v: 'Turn it on with its remote, then try again.' }],
+              keys: [{ label: 'Try again', act: 'retry' }, { label: 'Close', act: 'close', plain: true }] }
+            : { kind: 'need', from: 'tv', icon: 'tv', kick: Name, title: 'Show this tab there?', rows: [{ g: 'Once only', v: `Your Mac needs ${name} as a second screen. Samara opens the place to turn it on.` }],
+              keys: [{ label: 'Open Displays', act: 'displays' }, { label: 'Not now', act: 'close', plain: true }] };
     const id = this.notices.push(cleanNotice(n), (act) => { if (this.tvNotice?.id === id) this.tvNotice = null; void this.tvAct(act); });
     this.tvNotice = { id, ask, err };
   },

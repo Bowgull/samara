@@ -5,10 +5,11 @@
 
 /** Teal done, blue needs you, red went wrong. */
 export type NoticeKind = 'done' | 'need' | 'bad';
-/** What it drops from: the download key, the shield, the ... menu, the address bar, the tab list, Claude's rune. */
-export type NoticeFrom = 'dl' | 'shield' | 'menu' | 'slot' | 'tabs' | 'rune';
+/** What it drops from: the download key, the shield, the ... menu, the address bar, the tab list, Claude's rune, the TV
+ *  icon (sheet 125). */
+export type NoticeFrom = 'dl' | 'shield' | 'menu' | 'slot' | 'tabs' | 'rune' | 'tv';
 export const NOTICE_KINDS: readonly NoticeKind[] = ['done', 'need', 'bad'];
-export const NOTICE_FROM: readonly NoticeFrom[] = ['dl', 'shield', 'menu', 'slot', 'tabs', 'rune'];
+export const NOTICE_FROM: readonly NoticeFrom[] = ['dl', 'shield', 'menu', 'slot', 'tabs', 'rune', 'tv'];
 
 /** A button on the notice: what it says and what it does (the first plain one is gold unless `plain`). */
 export interface NoticeKey { label: string; act: string; plain?: boolean }
@@ -39,7 +40,11 @@ export interface NoticeIn {
   keys?: NoticeKey[];
   /** Notices with the same group join into the one waiting (several downloads make one notice). */
   group?: string;
+  /** Sheet 125: the TV's controls under the parchment. `time` false hides where it is (the TV's own apps cannot say);
+   *  `playing` null is a play-and-pause key that cannot tell which; `remote` shows the Remote key. */
+  tvctl?: TvCtl;
 }
+export interface TvCtl { at: number; len: number; time: boolean; playing: boolean | null; remote: boolean }
 export interface Notice extends NoticeIn { id: number }
 /** What the layer is told to draw. */
 export interface NoticeShown {
@@ -149,6 +154,7 @@ export class NoticeQueue {
 /** Plain words only, never a website's markup; long ones cut. */
 const str = (x: unknown, n: number): string => (typeof x === 'string' ? x : x == null ? '' : String(x)).replace(/[\u0000-\u001f]/g, ' ').slice(0, n);
 /** Checked before it leaves for the layer: kinds from the fixed few, words cut to size, at most a few of each. */
+const num = (x: unknown) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Math.min(Number(x), 864_000) : 0);
 export function cleanNotice(n: NoticeIn): NoticeIn {
   return {
     kind: NOTICE_KINDS.includes(n.kind) ? n.kind : 'done',
@@ -165,6 +171,7 @@ export function cleanNotice(n: NoticeIn): NoticeIn {
     ...(n.err ? { err: str(n.err, 200) } : {}),
     ...(n.keys?.length ? { keys: n.keys.slice(0, 3).map((k) => ({ label: str(k.label, 40), act: str(k.act, 40), ...(k.plain ? { plain: true } : {}) })) } : {}),
     ...(n.group ? { group: str(n.group, 20) } : {}),
+    ...(n.tvctl ? { tvctl: { at: num(n.tvctl.at), len: num(n.tvctl.len), time: n.tvctl.time === true, playing: typeof n.tvctl.playing === 'boolean' ? n.tvctl.playing : null, remote: n.tvctl.remote === true } } : {}),
   };
 }
 

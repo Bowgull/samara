@@ -184,14 +184,6 @@ app.whenReady().then(async () => {
   const back = b.splitOf?.(b.pane);
   ok(Boolean(back) && back.L.url === lu && back.R.url === ru, 'after closing and opening Samara, the pair comes back', back ? `${back.L.url} | ${back.R.url}` : 'none');
 
-  // ---- 6. the sound mark
-  const F2 = b.win.webContents as WebContents;
-  ok(await js<boolean>(F2, `document.getElementById('sndmark').hidden`) === true, 'no sound mark while nothing plays');
-  b.tabs[0].audible = true; b.sendTabs(); await wait(500);
-  ok(await js<boolean>(F2, `!document.getElementById('sndmark').hidden && getComputedStyle(document.getElementById('sndmark')).display !== 'none'`) === true, 'a gold speaker on the folded handle while a tab plays sound');
-  b.tabs[0].audible = false; b.sendTabs(); await wait(500);
-  ok(await js<boolean>(F2, `document.getElementById('sndmark').hidden`) === true, 'it goes when the sound stops');
-
   console.log(fails ? `FAILED ${fails}` : 'ALL PASS');
   app.exit(fails ? 1 : 0);
 });
