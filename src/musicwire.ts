@@ -12,6 +12,7 @@ import { net, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
 import { MiniPlayer } from './miniplayer.ts';
+import { findPlayerApp, openPlayerApp } from './macplayerapp.ts';
 import { MacSpotify } from './macspotify.ts';
 import { ConnectPoller, MediaMux, checkDeviceId, readDevices, readPlayback } from './connect.ts';
 import { Spotify, findCompanionSpotify, signIn, type Fetch } from './spotify.ts';
@@ -41,6 +42,9 @@ export interface MusicOpts {
   run?: import('./macspotify.ts').Run;
   lyrics?: (s: SongKey) => Promise<LyricsResult>;
   openUrl?: (url: string) => void;
+  /** Tests: where Samara Player is (null: not installed), and opening it. */
+  playerApp?: () => string | null;
+  openApp?: (app: string) => void;
 }
 
 const NOTE = {
@@ -132,9 +136,17 @@ export function startMusic(o: MusicOpts): MusicHub {
   });
   player.setSignIn(sp.connected ? 'ok' : 'none');
 
+  // On the Mac, Samara Player (its own app) is the player once it is installed (macplayerapp.ts).
+  const standalone = () => (mac ? (o.playerApp ?? (() => findPlayerApp(os.homedir())))() : null);
+  const openStandalone = (): boolean => {
+    const app = standalone();
+    if (!app) return false;
+    (o.openApp ?? ((a: string) => openPlayerApp(a, o.log)))(app);
+    return true;
+  };
   return {
-    open: () => { player.open(); },
-    toggle: () => player.toggle(),
+    open: () => { if (!openStandalone()) player.open(); },
+    toggle: () => { if (!openStandalone()) player.toggle(); },
     close: () => player.dispose(),
     get connected() { return sp.connected; },
   };
