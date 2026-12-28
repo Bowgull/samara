@@ -12,6 +12,13 @@
 	<key>CFBundleIconFile</key><string>SamaraPlayer</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>LSUIElement</key><true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>Samara Player link</string>
+			<key>CFBundleURLSchemes</key><array><string>samara</string></array>
+		</dict>
+	</array>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAppleEventsUsageDescription</key><string>Samara Player shows and steers what Spotify is playing on this Mac.</string>
 </dict>

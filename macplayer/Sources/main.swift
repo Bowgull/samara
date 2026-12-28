@@ -1,5 +1,5 @@
 // Samara Player: Samara's mini player on its own, a small native Mac app (2026-12-28, his picks: Swift, just the player,
-// no Dock icon, nothing else running; launched from Spotlight or the terminal; closing it quits it). It shares Samara's
+// no Dock icon, nothing else running; launched from Spotlight, the terminal or the link samara://player; closing it quits it). It shares Samara's
 // Spotify sign-in and the player's choices (Samara's player.json and spotify.json on this Mac).
 import AppKit
 
@@ -18,6 +18,13 @@ import AppKit
     }
     /** Opened again (Spotlight, `open -a`, Samara's Dock menu) while it runs: the player comes forward. */
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { player.open(); return false }
+    /**
+     * A link: `open samara://player` (his pick, 2026-12-28) opens the player, or brings it forward. Only that one link
+     * is known; anything else after samara:// does nothing. (A link that starts the app arrives as it opens the player.)
+     */
+    func application(_ a: NSApplication, open urls: [URL]) {
+        for u in urls where u.scheme?.lowercased() == "samara" && u.host?.lowercased() == "player" { player?.open() }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 

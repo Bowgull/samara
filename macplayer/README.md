@@ -18,7 +18,7 @@ macplayer/build.sh test   # only the self-test
 ## Open it
 
 - Spotlight: type `Samara Player`
-- Terminal: `open -a "Samara Player"`
+- Its link, from the terminal or anywhere a link works: `open samara://player`
 
 The first time, macOS asks whether Samara Player may control Spotify. Say OK, or it can only show your other devices.
 
