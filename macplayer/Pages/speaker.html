@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The page that plays: Spotify's own Web Playback SDK, never shown. Kept apart from the player's page, which loads nothing from the web. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co;
+               connect-src https://*.spotify.com wss://*.spotify.com https://*.scdn.co; style-src 'unsafe-inline';
+               form-action 'none'; base-uri 'none'">
+<title>Samara Player</title>
+<script src="speaker.js"></script>
+<script src="https://sdk.scdn.co/spotify-player.js" async></script>
+</head>
+<body></body>
+</html>

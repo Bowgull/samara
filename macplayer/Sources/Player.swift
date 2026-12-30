@@ -8,7 +8,6 @@
 import AppKit
 import WebKit
 
-let fullW: CGFloat = 424, fullH: CGFloat = 208, shadeH: CGFloat = 52
 let foldResponse = 0.5, foldDamping = 0.825
 private let minOpacity = 0.3
 let pageScheme = "samara-player"
@@ -63,6 +62,7 @@ private let bridgeJS = """
   document.addEventListener('DOMContentLoaded', () => post('page:loaded'), { once: true });
   window.player = Object.freeze({
     onMedia: on('player:media'), onUi: on('player:ui'), onAwake: on('player:awake'), onNote: on('player:note'), onLyrics: on('player:lyrics'),
+    onRoom: on('player:room'), roomed: (n) => post('player:roomed', num(n)),
     ready: () => post('player:ready'),
     cmd: (op, value) => post('player:cmd', typeof value === 'number' ? { op: String(op), value } : { op: String(op) }),
     menu: (r) => post('player:menu', r && typeof r === 'object' ? { x: num(r.x), y: num(r.y), width: num(r.width), height: num(r.height) } : null),
@@ -70,6 +70,7 @@ private let bridgeJS = """
     menuSize: (w, h) => post('player:menusize', { w: num(w), h: num(h) }),
     menuPick: (kind, value) => post('player:menupick', { kind: String(kind), value: typeof value === 'boolean' ? value : String(value ?? '') }),
     shade: () => post('player:shade'), pin: () => post('player:pin'), opacity: (n) => post('player:opacity', Number(n)),
+    resize: (edge) => post('player:resize', String(edge)),
     drag: (a) => post('player:drag', a && typeof a === 'object' ? { phase: String(a.phase), dx: num(a.dx), dy: num(a.dy) } : null),
     close: () => post('player:close'),
   });
@@ -158,6 +159,19 @@ enum Flip {
 
 // ---------------------------------------------------------------- the player
 
+/**
+ * The Mac ignores a cursor set by an app that isn't in front, and the player never is, so the edges would never show
+ * their resize arrows. This is WindowServer's own switch for that; it is private, so it is looked up, and without it only the arrows are missing.
+ */
+private func cursorsWhileBehind() {
+    typealias Main = @convention(c) () -> Int32
+    typealias Setter = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+    let all = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
+    guard let m = dlsym(all, "CGSMainConnectionID"), let f = dlsym(all, "CGSSetConnectionProperty") else { return }
+    let me = unsafeBitCast(m, to: Main.self)()
+    _ = unsafeBitCast(f, to: Setter.self)(me, me, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+}
+
 final class PlayerPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -172,8 +186,15 @@ final class PlayerPanel: NSPanel {
     private var page: Page?
     private var pinned = false
     private var opacity = 1.0
-    private var drag: NSPoint?
-    private var fold: (from: CGFloat, to: CGFloat, t0: Date, timer: Timer)?
+    private var drag: (origin: NSPoint, mouse: NSPoint)?
+    private var fold: (from: NSRect, to: NSRect, t0: Date, timer: Timer)?
+    private var pull: (from: NSRect, at: NSRect, mouse: NSPoint, edge: String, watcher: Any, ended: Bool)?
+    private enum Room { case no, opening, open, shutting }
+    private var roomy = Room.no, roomAsk = 0, roomThen: (() -> Void)?, stand: NSImageView?, pullWatch: Timer?
+    /** Screen pixels to one of the page's, and to one art pixel. */
+    private var zoom: CGFloat { prefs.big ? 1.5 : 1 }
+    private var unit: CGFloat { 2 * zoom }
+    private var size: NSSize { NSSize(width: CGFloat(prefs.w) * unit, height: CGFloat(prefs.h) * unit) }
     private var now: JSON?
     private var note: String?
     private var sign = "ok"
@@ -205,8 +226,7 @@ final class PlayerPanel: NSPanel {
     func open() {
         if let w = window { w.orderFrontRegardless(); return }
         prefs = PlayerPrefs(readJSONFile(prefsFile))   // Samara may have moved it or changed a choice
-        let h = prefs.shade ? shadeH : fullH
-        let w = PlayerPanel(contentRect: NSRect(origin: spot(h), size: NSSize(width: fullW, height: h)),
+        let w = PlayerPanel(contentRect: NSRect(origin: spot(), size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
@@ -217,13 +237,17 @@ final class PlayerPanel: NSPanel {
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         w.title = "Music"
         w.delegate = self
+        cursorsWhileBehind()
         let p = Page(file: "miniplayer.html", files: files)
         p.heard = { [weak self] ch, v in self?.hear(ch, v) }
         // the shadow follows the wood's rounded edge once the page has drawn it (it is worked out from what is shown)
         p.onLoaded = { [weak w] in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { w?.invalidateShadow() } }
-        p.view.frame = NSRect(x: 0, y: 0, width: fullW, height: h)
+        p.view.frame = NSRect(origin: .zero, size: size)
+        p.view.pageZoom = zoom
         p.view.autoresizingMask = [.width, .height]
-        w.contentView = p.view
+        let holder = NSView(frame: p.view.frame)     // the page sits in it, with room for its stand-in (startPull)
+        holder.addSubview(p.view)
+        w.contentView = holder
         window = w; page = p
         w.orderFrontRegardless()
         NotificationCenter.default.addObserver(self, selector: #selector(seen), name: NSWindow.didChangeOcclusionStateNotification, object: w)
@@ -232,8 +256,11 @@ final class PlayerPanel: NSPanel {
 
     func close() {
         guard let w = window else { return }
-        savePlace()
+        drag = nil
+        dropPull()
+        if let f = fold { w.setFrame(f.to, display: false) }
         stopFold()
+        savePlace()
         menu.close()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: w)
         w.orderOut(nil)
@@ -254,14 +281,16 @@ final class PlayerPanel: NSPanel {
         case "player:pin": setPinned(!pinned)
         case "player:opacity": if let n = finite(v) { opacity = max(minOpacity, min(1, n)); window?.alphaValue = opacity; sendUi() }
         case "player:drag": dragged(v as? JSON)
+        case "player:roomed": if let n = finite(v), Int(n) == roomAsk { let f = roomThen; roomThen = nil; f?() }
+        case "player:resize": if let e = v as? String { startPull(e) }
         case "player:close": close()
         default: break
         }
     }
 
     private func openMenu(_ r: JSON?) {
-        guard let w = window, let r = r else { return }
-        let n = { (k: String) in CGFloat(finite(r[k]) ?? 0).rounded() }
+        guard let w = window, let r = r, pull == nil else { return }
+        let z = zoom, n = { (k: String) in (CGFloat(finite(r[k]) ?? 0) * z).rounded() }
         let player = Flip.down(w.frame)
         let key = NSRect(x: player.minX + n("x"), y: player.minY + n("y"), width: n("width"), height: n("height"))
         if menu.toggle(key: key, player: player) { devs = nil; devErr = nil; music.devices() }
@@ -269,13 +298,154 @@ final class PlayerPanel: NSPanel {
 
     private func dragged(_ a: JSON?) {
         guard let w = window, let a = a else { return }
-        let dx = CGFloat(finite(a["dx"]) ?? 0), dy = CGFloat(finite(a["dy"]) ?? 0)
+        // measured by the Mac's own mouse, not the page's numbers: those change with the page's zoom
+        let m = NSEvent.mouseLocation
         switch a["phase"] as? String {
-        case "start": drag = w.frame.origin
-        case "move": if let s = drag { w.setFrameOrigin(NSPoint(x: (s.x + dx).rounded(), y: (s.y - dy).rounded())) }
+        case "start": guard pull == nil else { return }; finishFold(); drag = (w.frame.origin, m)
+        case "move": if let s = drag { w.setFrameOrigin(NSPoint(x: (s.origin.x + m.x - s.mouse.x).rounded(), y: (s.origin.y + m.y - s.mouse.y).rounded())) }
         case "end", "cancel": drag = nil; savePlace(); menu.close()
         default: break
         }
+    }
+
+    // ------------------------------------------------------------ any size, by its edges and corners (sheet 127)
+
+    private func startPull(_ edge: String) {
+        guard let w = window, let v = page?.view, pull == nil, ["n", "s", "e", "w", "ne", "nw", "se", "sw"].contains(edge), NSEvent.pressedMouseButtons & 1 == 1 else { return }
+        finishFold()
+        menu.close()
+        guard let watcher = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp], handler: { [weak self] e in
+            let up = e.type == .leftMouseUp, m = NSEvent.mouseLocation     // where it is now, not when its turn comes
+            Task { @MainActor in self?.pulled(m); if up { self?.endPull() } }
+            return e
+        }) else { return }
+        // the button let go somewhere the Mac never told us about: the pull still ends
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] t in
+            if NSEvent.pressedMouseButtons & 1 == 1 { return }
+            t.invalidate()
+            guard let s = self else { return }
+            Task { @MainActor in s.endPull() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        pullWatch?.invalidate(); pullWatch = t
+        let f = w.frame, west = edge.contains("w"), north = edge.contains("n")
+        pull = (f, f, NSEvent.mouseLocation, edge, watcher, false)
+        guard west || north else { return }
+        // The Mac moves a window a moment before the page in it redraws, so pulling the left or the top made the far side
+        // tremble. For those the window takes all the room it could need, see-through, and holds still while the page
+        // moves and sizes the player in it. A picture of the player stands in while the window changes.
+        let rw = max(f.width, 400 * unit), rh = max(f.height, 280 * unit)
+        let big = NSRect(x: west ? f.maxX - rw : f.minX, y: north ? f.minY : f.maxY - rh, width: rw, height: rh)
+        standIn(f)
+        roomy = .opening
+        w.setFrame(big, display: false)
+        stand?.frame = f.offsetBy(dx: -big.minX, dy: -big.minY)
+        v.frame = NSRect(origin: .zero, size: big.size)
+        room(f.size) { [weak self] in
+            guard let s = self else { return }
+            s.showPage()
+            s.roomy = .open
+            if let p = s.pull { s.room(p.at.size); if p.ended { s.shutRoom() } }
+        }
+    }
+    private func pulled(_ m: NSPoint) {
+        guard let p = pull, !p.ended, let w = window else { return }
+        let r = PlayerSize.pulled(p.from, edge: p.edge, dx: m.x - p.mouse.x, dy: m.y - p.mouse.y, unit: unit).frame
+        if r == p.at { return }
+        pull?.at = r
+        switch roomy {
+        case .no: w.setFrame(r, display: true)
+        case .open: room(r.size); w.invalidateShadow()
+        case .opening, .shutting: break
+        }
+    }
+    private func endPull() {
+        guard let p = pull, !p.ended else { return }
+        NSEvent.removeMonitor(p.watcher)
+        pullWatch?.invalidate(); pullWatch = nil
+        pull?.ended = true
+        if roomy == .no { settle() } else if roomy == .open { shutRoom() }     // still opening: it shuts once it is open
+    }
+    /** Back to a window just the player's size: the page is let finish drawing, its picture stands in, the window changes. */
+    private func shutRoom() {
+        guard let p = pull else { return }
+        roomy = .shutting
+        room(p.at.size) { [weak self] in
+            guard let s = self, let w = s.window, let v = s.page?.view else { return }
+            s.standIn(p.at)
+            w.setFrame(p.at, display: false)
+            s.stand?.frame = NSRect(origin: .zero, size: p.at.size)
+            v.frame = NSRect(origin: .zero, size: p.at.size)
+            s.room(nil) { [weak self] in self?.showPage(); self?.roomy = .no; self?.settle() }
+        }
+    }
+    /** The pull is over: what it came to is kept. */
+    private func settle() {
+        guard let p = pull else { return }
+        pull = nil
+        let was = prefs
+        prefs.w = Int((p.at.width / unit).rounded()); prefs.h = Int((p.at.height / unit).rounded())
+        prefs.shade = prefs.h < PlayerSize.folded
+        // pulled down to a strip: it unfolds to what it was; a strip pulled wider unfolds that wide
+        if !prefs.shade { prefs.backW = prefs.w; prefs.backH = prefs.h }
+        else if !was.shade { prefs.backW = was.w; prefs.backH = was.h }
+        else if prefs.w != was.w { prefs.backW = prefs.w }
+        savePlace()
+        sendUi()
+        settleShadow()
+    }
+    /** Closing in the middle of a pull: no waiting for the page. */
+    private func dropPull() {
+        guard let p = pull, let w = window else { return }
+        if !p.ended { NSEvent.removeMonitor(p.watcher) }
+        pullWatch?.invalidate(); pullWatch = nil
+        roomThen = nil; roomy = .no
+        showPage()
+        w.setFrame(p.at, display: false)
+        settle()
+    }
+    /** Tells the page how big to draw the player in the window's room, by which corner (nil: the whole window again), and hears when it is drawn. */
+    private func room(_ s: NSSize?, then: (() -> Void)? = nil) {
+        guard let pg = page, let e = pull?.edge else { return }
+        roomAsk += 1
+        let n = roomAsk
+        if let t = then {
+            roomThen = t
+            // a page that never answers must not leave the window wide open
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in guard let s = self, s.roomAsk == n, let f = s.roomThen else { return }; s.roomThen = nil; f() }
+        }
+        let v = pg.view.frame.size
+        var o: JSON = ["n": n, "vw": Double(v.width / zoom), "vh": Double(v.height / zoom)]
+        if let s = s { o["w"] = Double(s.width / zoom); o["h"] = Double(s.height / zoom); o["right"] = e.contains("w"); o["bottom"] = e.contains("n") }
+        pg.send("player:room", o)
+    }
+    /** A picture of the player exactly where it is (`at`, on screen), over the page, which is unseen until showPage(). */
+    private func standIn(_ at: NSRect) {
+        guard let w = window, let v = page?.view, let host = w.contentView else { return }
+        stand?.removeFromSuperview()
+        if let i = CGWindowListCreateImage(Flip.down(at), .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .bestResolution]) {
+            let s = NSImageView(frame: at.offsetBy(dx: -w.frame.minX, dy: -w.frame.minY))
+            s.image = NSImage(cgImage: i, size: at.size)
+            s.imageScaling = .scaleAxesIndependently
+            host.addSubview(s)
+            stand = s
+            v.alphaValue = 0
+        }
+    }
+    private func showPage() { page?.view.alphaValue = 1; stand?.removeFromSuperview(); stand = nil }
+    /** The shadow is worked out from what is drawn, and the page draws a moment after the window changes. */
+    private func settleShadow() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.window?.invalidateShadow() } }
+
+    private func setBig(_ on: Bool) {
+        guard on != prefs.big, pull == nil else { return }
+        finishFold()
+        prefs.big = on
+        guard let w = window else { return }
+        page?.view.pageZoom = zoom
+        w.setFrame(inside(NSRect(x: w.frame.minX, y: w.frame.maxY - size.height, width: size.width, height: size.height)), display: true)
+        savePlace()
+        sendUi()
+        settleShadow()
     }
 
     private func picked(_ kind: String, _ v: Any?) {
@@ -284,6 +454,7 @@ final class PlayerPanel: NSPanel {
         case "bars": if let b = v as? Bool { prefs.bars = b } else { return }
         case "lyrics": if let b = v as? Bool { prefs.lyrics = b } else { return }
         case "idle": if let b = v as? Bool { prefs.idle = b } else { return }
+        case "big": if let b = v as? Bool { setBig(b) } else { return }
         case "device": if let s = v as? String { music.transfer(s) }; return
         case "signin": music.signIn(); return
         default: return
@@ -303,29 +474,41 @@ final class PlayerPanel: NSPanel {
     // ------------------------------------------------------------ full <-> shade, on a spring, in whole pixels
 
     private func setShade(_ on: Bool) {
-        if on == prefs.shade && fold == nil { return }
+        guard on != prefs.shade, pull == nil, let w = window else { return }
+        stopFold()
+        if on { prefs.backW = prefs.w; prefs.backH = prefs.h }
+        // a strip is never narrower than its own parts
+        (prefs.w, prefs.h) = on ? (max(100, prefs.w), PlayerSize.strip) : (prefs.backW, prefs.backH)
         prefs.shade = on
         savePrefs()
         sendUi()
-        guard let w = window else { return }
-        stopFold()
+        let from = w.frame, to = inside(NSRect(x: from.minX, y: from.maxY - size.height, width: size.width, height: size.height))
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { w.setFrame(to, display: true); savePlace(); settleShadow(); return }
         let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in guard let s = self else { return }; Task { @MainActor in s.foldStep() } }
         RunLoop.main.add(t, forMode: .common)
-        fold = (w.frame.height, on ? shadeH : fullH, Date(), t)
+        fold = (from, to, Date(), t)
         foldStep()
     }
     private func foldStep() {
         guard let f = fold, let w = window else { stopFold(); return }
         let t = Date().timeIntervalSince(f.t0)
-        let k = springAt(t, response: foldResponse, zeta: foldDamping)
-        let done = t > 1.2 || (t > 0.3 && abs(1 - k) < 0.002)
-        let h = done ? f.to : (f.from + (f.to - f.from) * CGFloat(k)).rounded()
-        let clamped = max(shadeH - 4, min(fullH + 4, h))
-        let fr = w.frame
-        if fr.height != clamped { w.setFrame(NSRect(x: fr.minX, y: fr.maxY - clamped, width: fr.width, height: clamped), display: true) }
-        if done { stopFold(); w.invalidateShadow() }
+        let k = CGFloat(springAt(t, response: foldResponse, zeta: foldDamping))
+        if t > 1.2 || (t > 0.3 && abs(1 - k) < 0.002) { finishFold(); return }
+        // the width at once, the height on the spring, in whole art pixels; the top moves only if the screen's bottom is near
+        let h = max(CGFloat(PlayerSize.strip) * unit, ((f.from.height + (f.to.height - f.from.height) * k) / unit).rounded() * unit)
+        let top = (f.from.maxY + (f.to.maxY - f.from.maxY) * min(1, k)).rounded()
+        let r = NSRect(x: f.to.minX, y: top - h, width: f.to.width, height: h)
+        if w.frame != r { w.setFrame(r, display: true) }
     }
     private func stopFold() { fold?.timer.invalidate(); fold = nil }
+    /** Straight to where the fold was going. */
+    private func finishFold() {
+        guard let f = fold, let w = window else { return }
+        w.setFrame(f.to, display: true)
+        stopFold()
+        savePlace()
+        settleShadow()
+    }
 
     // ------------------------------------------------------------ seen or not
 
@@ -366,13 +549,13 @@ final class PlayerPanel: NSPanel {
 
     private func ui() -> JSON {
         ["picture": prefs.picture, "bars": prefs.bars, "lyrics": prefs.lyrics, "idle": prefs.idle, "menu": menu.isOpen, "shade": prefs.shade,
-         "pinned": pinned, "opacity": opacity, "through": false]
+         "pinned": pinned, "opacity": opacity, "big": prefs.big, "through": false]
     }
     private func sendUi() { page?.send("player:ui", ui()) }
     private func menuState() -> JSON {
         let cover: Any = (now?["thumb"] as? String).map { $0 as Any } ?? NSNull()
         let devices: Any = devs.map { $0 as Any } ?? NSNull(), devicesError: Any = devErr.map { $0 as Any } ?? NSNull()
-        return ["picture": prefs.picture, "bars": prefs.bars, "lyrics": prefs.lyrics, "idle": prefs.idle, "cover": cover,
+        return ["picture": prefs.picture, "bars": prefs.bars, "lyrics": prefs.lyrics, "idle": prefs.idle, "big": prefs.big, "cover": cover,
                 "devices": devices, "devicesError": devicesError, "signIn": sign != "ok", "signingIn": sign == "waiting"]
     }
     private func push() {
@@ -422,19 +605,23 @@ final class PlayerPanel: NSPanel {
 
     // ------------------------------------------------------------ where it goes (shared with Samara's player.json)
 
-    private func spot(_ h: CGFloat) -> NSPoint {
+    /** The nearest place where all of it is on the screen it is mostly on. */
+    private func inside(_ r: NSRect) -> NSRect {
+        let a = (NSScreen.screens.max { l, m in let x = l.frame.intersection(r), y = m.frame.intersection(r); return x.width * x.height < y.width * y.height } ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        // taller or wider than the screen: its top left, where the keys to shrink it are
+        return NSRect(x: max(a.minX, min(a.maxX - r.width, r.minX)), y: min(a.maxY - r.height, max(a.minY, r.minY)), width: r.width, height: r.height)
+    }
+    private func spot() -> NSPoint {
         if let x = prefs.x, let y = prefs.y {
-            let o = Flip.origin(x: CGFloat(x), y: CGFloat(y), h: h)
-            let probe = NSRect(origin: o, size: NSSize(width: fullW, height: h))
-            let area = (NSScreen.screens.first { $0.frame.intersects(probe) } ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-            return NSPoint(x: max(area.minX, min(area.maxX - fullW, o.x)), y: max(area.minY, min(area.maxY - h, o.y)))
+            let r = NSRect(origin: Flip.origin(x: CGFloat(x), y: CGFloat(y), h: size.height), size: size)
+            if NSScreen.screens.contains(where: { $0.frame.intersects(r) }) { return inside(r).origin }
         }
         // the Mac: top right (the Dock is at the bottom)
         let area = (NSScreen.screens.first ?? NSScreen.main!).visibleFrame
-        return NSPoint(x: area.maxX - fullW - 24, y: area.maxY - 24 - h)
+        return NSPoint(x: area.maxX - size.width - 24, y: area.maxY - 24 - size.height)
     }
     private func savePlace() {
-        guard let w = window, drag == nil else { return }
+        guard let w = window, drag == nil, pull == nil, fold == nil else { return }
         let tl = Flip.topLeft(w.frame)
         prefs.x = Int(tl.x.rounded()); prefs.y = Int(tl.y.rounded())
         savePrefs()
@@ -446,7 +633,7 @@ final class PlayerPanel: NSPanel {
         writeJSONFile(prefsFile, j)
     }
 
-    func windowDidMove(_ n: Notification) { if drag == nil { savePlace() } }
+    func windowDidMove(_ n: Notification) { savePlace() }
 }
 
 // ---------------------------------------------------------------- its own menu (the ··· key)

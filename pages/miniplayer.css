@@ -90,17 +90,17 @@ html.fam-through .key,html.fam-through .tkey,html.fam-through .grab,html.fam-thr
 html.idling .idle{opacity:1}
 .idle canvas{position:absolute;display:block}
 .idle .iring{left:0;top:0;pointer-events:none;z-index:3}
-.idle .iscn{left:0;top:0;width:408px;height:192px;image-rendering:pixelated}
+.idle .iscn{left:var(--sx,0);top:var(--sy,0);width:var(--sw,408px);height:var(--sh,192px);image-rendering:pixelated}
 .idle .iglow,.idle .icov{display:none}
 .idle.cover .iscn{display:none}
-.idle.cover .iglow{display:block;left:0;top:0;width:408px;height:192px}
-.idle.cover .icov{display:block;left:8px;top:8px;width:176px;height:176px}
+.idle.cover .iglow{display:block;left:0;top:0;width:var(--iw,408px);height:var(--ih,192px)}
+.idle.cover .icov{display:block;left:8px;top:var(--ict,8px);width:var(--ic,176px);height:var(--ic,176px)}
 .ishade{position:absolute;left:0;right:0;pointer-events:none}
 .ishade.top{top:0;height:64px;background:linear-gradient(to top,rgba(10,6,3,0),rgba(10,6,3,.62))}
 .ishade.bot{bottom:0;height:30px;background:linear-gradient(to bottom,rgba(10,6,3,0),rgba(10,6,3,.6))}
 .idle.cover .ishade{display:none}
 .iwords{position:absolute;left:12px;right:12px;top:6px;bottom:6px;display:flex;flex-direction:column;justify-content:space-between}
-.idle.cover .iwords{left:200px;right:14px;top:14px;bottom:12px;justify-content:flex-end;gap:8px}
+.idle.cover .iwords{left:calc(var(--ic,176px) + 24px);right:14px;top:14px;bottom:12px;justify-content:flex-end;gap:8px}
 .ihead{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:300px}
 .idle.cover .ihead{max-width:none}
 .isong{font:800 19px/1.15 Figtree,sans-serif;color:#fff3d8;text-shadow:0 1px 3px rgba(0,0,0,.9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -111,16 +111,16 @@ html.idling .idle{opacity:1}
 .ihair{height:3px;border-radius:2px;background:rgba(255,240,210,.25);overflow:hidden}
 .ihair i{display:block;height:100%;width:0;background:#ffc43c;box-shadow:0 0 6px rgba(255,190,60,.8)}
 .iwhere{position:absolute;right:12px;top:8px;font:400 8px Silkscreen,monospace;letter-spacing:1.5px;color:#ffe6b0;text-shadow:0 1px 0 #000;background:rgba(20,12,6,.6);padding:3px 6px 2px;border-radius:5px;white-space:nowrap}
-.idle.cover .iwhere{right:auto;left:200px;top:12px}
+.idle.cover .iwhere{right:auto;left:calc(var(--ic,176px) + 24px);top:12px}
 .idle .ibars{right:14px;top:28px}
 /* beside the cover the place label starts at 200 px and runs long ("EVERY WHERE · SPOTIFY"), so on its row the bars
    drew over its end (his screenshot, 2026-11-22): they sit under the label's row instead, as they do without a cover */
 .idle.cover .ibars{top:30px}
 .idim{position:absolute;inset:0;background:rgba(10,6,3,.62);opacity:0;transition:opacity .4s ease}
-.idle.cover .idim{left:192px}
+.idle.cover .idim{left:calc(var(--ic,176px) + 16px)}
 /* the lyrics roll (sheet 118 v2, amber): one column, the sung line in the middle; no box */
 .ilyr{position:absolute;left:0;right:0;top:0;bottom:28px;display:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26%,#000 74%,transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 26%,#000 74%,transparent 100%)}
-.idle.cover .ilyr{left:192px}
+.idle.cover .ilyr{left:calc(var(--ic,176px) + 16px)}
 .ilyr .track{position:absolute;left:0;right:0;top:0;transition:transform .62s cubic-bezier(.25,1.15,.4,1)}
 .ilyr .track.now,.ilyr .track.now .ln{transition:none}
 /* a long line wraps onto a second row instead of being cut off (his note 2026-11-01: "truncated" beside the cover) */
@@ -138,7 +138,7 @@ html.idling .idle{opacity:1}
 
 /* pinned idle (2026-11-01, his rule): it stays idle under the mouse; resting on it shows these soft keys */
 .ikeys{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:center;align-items:center;gap:12px;opacity:0;pointer-events:none;transition:opacity .3s ease}
-.idle.cover .ikeys{left:192px;top:40%}
+.idle.cover .ikeys{left:calc(var(--ic,176px) + 16px);top:40%}
 .ikeys.show{opacity:1;pointer-events:auto}
 .ikey{flex:none;width:44px;height:44px;border-radius:50%;border:0;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:rgba(14,8,4,.72);box-shadow:0 0 0 2px rgba(255,196,60,.28),0 3px 10px rgba(0,0,0,.5);transition:transform .15s ease,background .15s ease}
 .ikey:hover{background:rgba(40,24,10,.85);transform:scale(1.06)}
@@ -152,3 +152,19 @@ html.idling .idle{opacity:1}
 .idle.cover .ikey{width:38px;height:38px}
 .idle.cover .ikey[data-k="pause"],.idle.cover .ikey[data-k="play"]{width:46px;height:46px}
 .idle.cover .ikey.pin{margin-left:6px}
+
+/* Sheet 127 (2026-12-30): any size he drags it to (Samara Player on the Mac; miniplayer.js place()) */
+html.free .mp{width:100%;height:100%}
+.free .coat{position:absolute;left:0;top:0;z-index:0}
+.free .tuck{visibility:hidden!important;opacity:0!important;pointer-events:none!important}
+.free .tm.right{transform:translateX(-100%)}
+.free .songline{position:absolute;left:8px;bottom:0;height:2px;background:#ffc43c;box-shadow:0 0 5px rgba(255,190,60,.8);z-index:4}
+/* the small sizes: resting on the player brings the keys that have no room */
+.free .soft{opacity:0;transition:opacity .14s;z-index:5}
+.free .bare:hover .soft{opacity:1}
+/* over everything, idle too: 5 px of the rim (the wood is 8), the corners a little more */
+.edge{position:absolute;z-index:9;touch-action:none}
+.edge.n,.edge.s{left:14px;right:14px;height:5px;cursor:ns-resize}.edge.e,.edge.w{top:14px;bottom:14px;width:5px;cursor:ew-resize}
+.edge.n{top:0}.edge.s{bottom:0}.edge.e{right:0}.edge.w{left:0}
+.edge.ne,.edge.nw,.edge.se,.edge.sw{width:14px;height:14px}
+.edge.ne{right:0;top:0;cursor:nesw-resize}.edge.sw{left:0;bottom:0;cursor:nesw-resize}.edge.nw{left:0;top:0;cursor:nwse-resize}.edge.se{right:0;bottom:0;cursor:nwse-resize}

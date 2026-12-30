@@ -7,7 +7,8 @@ import Network
 import CryptoKit
 
 let spotifyRedirect = "http://127.0.0.1:47835/callback"
-let spotifyScope = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
+// streaming, and the two Spotify's player will not start without, are for playing here (Speaker.swift)
+let spotifyScope = "streaming user-read-email user-read-private user-modify-playback-state user-read-playback-state user-read-currently-playing"
 let signInHint = "Sign in from the player’s ··· menu"
 
 /** What the sign-in's own page may do. Its button sends him on to Spotify, and Chrome holds that hop to form-action too: with only 'self' the button does nothing. */
@@ -44,7 +45,7 @@ func readJSONFile(_ url: URL) -> Any? {
 }
 
 @MainActor final class Spotify {
-    private struct Tokens { var clientId: String; var refreshToken: String; var accessToken: String?; var expiresAt: Double? }
+    private struct Tokens { var clientId: String; var refreshToken: String; var accessToken: String?; var expiresAt: Double?; var scope: String? }
     private let file: URL
     private var t: Tokens?
     private let session: URLSession
@@ -61,7 +62,7 @@ func readJSONFile(_ url: URL) -> Any? {
         // read fresh each time we have none: Samara may have signed in meanwhile
         guard let j = readJSONFile(file) as? JSON, let id = j["clientId"] as? String, isClientId(id),
               let rt = j["refreshToken"] as? String, rt.count > 10, rt.count < 2000 else { return nil }
-        t = Tokens(clientId: id, refreshToken: rt, accessToken: j["accessToken"] as? String, expiresAt: finite(j["expiresAt"]))
+        t = Tokens(clientId: id, refreshToken: rt, accessToken: j["accessToken"] as? String, expiresAt: finite(j["expiresAt"]), scope: j["scope"] as? String)
         return t
     }
     var connected: Bool { load() != nil }
@@ -72,30 +73,67 @@ func readJSONFile(_ url: URL) -> Any? {
         var j: JSON = ["clientId": t.clientId, "refreshToken": t.refreshToken]
         if let a = t.accessToken { j["accessToken"] = a }
         if let e = t.expiresAt { j["expiresAt"] = e }
+        if let s = t.scope { j["scope"] = s }
         writeJSONFile(file, j, ownerOnly: true)
     }
     private func forget(keeping id: String?) {
         t = nil
         writeJSONFile(file, id.map { ["clientId": $0] } ?? [:], ownerOnly: true)
     }
-    func keep(clientId: String, refresh: String, access: String, expiresIn: Double) {
-        t = Tokens(clientId: clientId, refreshToken: refresh, accessToken: access, expiresAt: nowMs() + expiresIn * 1000 - 60_000)
+    func keep(clientId: String, refresh: String, access: String, expiresIn: Double, scope: String?) {
+        t = Tokens(clientId: clientId, refreshToken: refresh, accessToken: access, expiresAt: nowMs() + expiresIn * 1000 - 60_000, scope: scope)
         save()
     }
 
+    /** For playing here. A sign-in from before the player could play has to be made again: .signin. */
+    func playToken() async throws -> String {
+        guard let tk = load() else { throw SpotifyFail.none }
+        if tk.scope == nil { t?.expiresAt = 0 }     // an older file does not say; a fresh token does
+        let a = try await token()
+        guard mayStream(t?.scope ?? "") else { throw SpotifyFail.signin }
+        return a
+    }
+
+    private var refreshing: Task<String, Error>?
+    /** One refresh at a time: the poller and the playing page can both find the token old. */
     private func token() async throws -> String {
-        guard var tk = load() else { throw SpotifyFail.none }
+        guard let tk = load() else { throw SpotifyFail.none }
         if let a = tk.accessToken, (tk.expiresAt ?? 0) > nowMs() { return a }
+        if let r = refreshing { return try await r.value }
+        let r = Task { @MainActor in try await self.refresh(tk) }
+        refreshing = r
+        defer { refreshing = nil }
+        return try await r.value
+    }
+    /** The sign-in kept now, when it is not `old` any more. */
+    private func newer(than old: Tokens) -> Tokens? {
+        if let m = t, m.refreshToken != old.refreshToken { return m }
+        let was = t
+        t = nil
+        if let n = load(), n.refreshToken != old.refreshToken { return n }
+        t = was
+        return nil
+    }
+    private func refresh(_ old: Tokens) async throws -> String {
+        var tk = old
         let body = form(["grant_type": "refresh_token", "refresh_token": tk.refreshToken, "client_id": tk.clientId])
         let (data, r) = try await post("https://accounts.spotify.com/api/token", body)
+        // signed in anew while this was asked (here, or in Samara, which shares the file): the newer one stays
+        if let n = newer(than: old) {
+            if let a = n.accessToken, (n.expiresAt ?? 0) > nowMs() { return a }
+            return try await refresh(n)
+        }
         let j = (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:]
         guard r.statusCode == 200, let access = j["access_token"] as? String else {
-            if j["error"] as? String == "invalid_grant" { forget(keeping: tk.clientId); throw SpotifyFail.signin }
+            if j["error"] as? String == "invalid_grant" {
+                forget(keeping: tk.clientId); throw SpotifyFail.signin
+            }
             throw SpotifyFail.api("Spotify would not refresh the sign-in (\(r.statusCode)).")
         }
         tk.accessToken = access
         tk.expiresAt = nowMs() + (finite(j["expires_in"]) ?? 3600) * 1000 - 60_000
         if let rt = j["refresh_token"] as? String, !rt.isEmpty { tk.refreshToken = rt }   // PKCE sign-ins rotate it
+        if let s = j["scope"] as? String { tk.scope = s }
         t = tk
         save()
         return access
@@ -118,8 +156,10 @@ func readJSONFile(_ url: URL) -> Any? {
             throw SpotifyFail.rate(min(3600, ra > 0 ? ra : 30))
         case 401:
             // turned down: refresh once and try again; turned down after that too, the sign-in is forgotten (Client ID kept)
-            t?.expiresAt = 0
+            // (a late answer to an older token says nothing about the one kept now)
+            if t?.accessToken == auth { t?.expiresAt = 0 }
             if again { return try await call(method, path, body: body, again: false) }
+            if let k = t, k.accessToken != auth { throw SpotifyFail.api("Spotify turned an older sign-in down.") }
             forget(keeping: t?.clientId ?? clientId)
             throw SpotifyFail.signin
         case 403: throw SpotifyFail.premium
@@ -179,7 +219,8 @@ func readJSONFile(_ url: URL) -> Any? {
                                        form(["grant_type": "authorization_code", "code": code, "redirect_uri": spotifyRedirect, "client_id": id, "code_verifier": verifier]))
         let j = (try? JSONSerialization.jsonObject(with: data)) as? JSON ?? [:]
         guard r.statusCode == 200, let rt = j["refresh_token"] as? String else { throw SpotifyFail.api("Spotify would not finish the sign-in (\(r.statusCode)).") }
-        keep(clientId: id, refresh: rt, access: j["access_token"] as? String ?? "", expiresIn: finite(j["expires_in"]) ?? 3600)
+        keep(clientId: id, refresh: rt, access: j["access_token"] as? String ?? "", expiresIn: finite(j["expires_in"]) ?? 3600,
+             scope: j["scope"] as? String)
     }
 }
 

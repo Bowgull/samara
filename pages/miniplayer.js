@@ -13,13 +13,19 @@
 import { P, loadTex, rr, rrMask, fills, spr, art, GLYPH, pin, cover, mix, hex, paperAt } from './player/pix.js';
 import * as S from './player/scenes.js';
 import * as SW from './player/scenes-wide.js';
+import { layout } from './player/sizes.js';
+import { warm, paintCoat, paintRing } from './player/coat.js';
 import { Timeline, fmtTime, marqueeOffset, barLevels, Peaks, pictureName, sliderAt } from './playerstate.js';
 
 const api = window.player;
+// Sheet 127 (2026-12-30): any size he drags it to. Only where the window can be dragged by its edges (Samara Player on the
+// Mac gives the page `resize`); everywhere else the player is the fixed one, and joined shapes are the family's.
+const FREE = typeof api.resize === 'function';
 const H = 104, SH = 26;                          // art pixels; the window is twice that
 // The shape the family gives it (familywin.ts SHAPE API): free (212 art wide), wide (a strip as wide as its neighbour,
 // its own height) or tall (a column, 100 art wide: the picture on top, then the screen, then the keys).
 let W = 212, HT = H, TALL = false;
+let O = null;                                    // FREE: where every part is now (player/sizes.js)
 const a2 = (n) => n * P;
 const SHADE_PX = a2(SH);
 const SKATER = 'mustard';                        // his pick: mustard hoodie + dark jeans (sun-side edge, legs rimmed)
@@ -119,17 +125,25 @@ function tkey(glyph, onPress, { on = false, size = 14 } = {}) {
 }
 const bead = (pal) => spr(KNOB, pal, { drop: 'rgba(0,0,0,.45)' });
 
+const barPics = new WeakMap();
+const abgr = (r, g, b, a) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;      // the bytes the other way round, as the Mac and the PC both keep them
+const BAR = [abgr(240, 166, 74, 255), abgr(255, 196, 60, 255), abgr(255, 224, 150, 255), abgr(255, 128, 64, 255)], CAP = abgr(255, 243, 216, 242);
 /** Winamp's bars into a canvas: levels 0..1, peak caps, blocks of 2 (sheet 59 motion 2). */
 function drawBars(c, levels, peaks, { bw = 2, h = 10, gap = 1 } = {}) {
-  const n = levels.length, Wd = n * (bw + gap) - gap, cols = ['#f0a64a', '#ffc43c', '#ffe096', '#ff8040'];
+  const n = levels.length, st = bw + gap, Wd = n * st - gap;
   if (c.width !== Wd || c.height !== h) { c.width = Wd; c.height = h; c.style.width = a2(Wd) + 'px'; c.style.height = a2(h) + 'px'; }
-  const g = c.getContext('2d'); g.clearRect(0, 0, Wd, h);
-  levels.forEach((lv, i) => {
-    const top = Math.round(h - lv * h);
-    for (let y = h - 1; y >= top; y--) { if ((h - 1 - y) % 2 === 1) continue; const q = 1 - y / h; g.fillStyle = q > 0.82 ? cols[3] : q > 0.6 ? cols[2] : q > 0.3 ? cols[1] : cols[0]; g.fillRect(i * (bw + gap), y, bw, 1); }
+  // one picture a frame: every rectangle is a message to WebKit's drawing process, and there were hundreds (measured 2026-12-30)
+  const g = c.getContext('2d');
+  let m = barPics.get(c);
+  if (!m || m.im.width !== Wd || m.im.height !== h) { const im = g.createImageData(Wd, h); barPics.set(c, m = { im, px: new Uint32Array(im.data.buffer) }); }
+  const px = m.px; px.fill(0);
+  for (let i = 0; i < n; i++) {
+    const x = i * st, top = Math.round(h - levels[i] * h);
+    for (let y = h - 1; y >= top; y -= 2) { const q = 1 - y / h; px.fill(q > 0.82 ? BAR[3] : q > 0.6 ? BAR[2] : q > 0.3 ? BAR[1] : BAR[0], y * Wd + x, y * Wd + x + bw); }
     const pk = Math.min(top - 1, Math.round(h - peaks[i] * h) - 1);
-    if (pk >= 0) { g.globalAlpha = 0.95; g.fillStyle = '#fff3d8'; g.fillRect(i * (bw + gap), pk, bw, 1); g.globalAlpha = 1; }
-  });
+    if (pk >= 0) px.fill(CAP, pk * Wd + x, pk * Wd + x + bw);
+  }
+  g.putImageData(m.im, 0, 0);
 }
 
 // ---------------------------------------------------------------- the one picture
@@ -148,7 +162,9 @@ function drawCover(c, img) {
   c.width = n; c.height = n;
   g.clearRect(0, 0, n, n);
   if (img) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, n, n); }
+  else if (FREE) { const pc = cover(34, 1), k8 = document.createElement('canvas'); k8.width = k8.height = 272; const q = k8.getContext('2d'); q.imageSmoothingEnabled = false; q.drawImage(pc, 0, 0, 272, 272); g.imageSmoothingQuality = 'high'; g.drawImage(k8, 0, 0, n, n); }
   else { const pc = cover(34, 1); g.imageSmoothingEnabled = false; g.drawImage(pc, 0, 0, n, n); }
+  if (FREE) return;                // any size: the picture's box is cut instead (place)
   const d = g.getImageData(0, 0, n, n);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (!ROUND34[Math.floor(y / k) * 34 + Math.floor(x / k)]) d.data[(y * n + x) * 4 + 3] = 0;
   g.putImageData(d, 0, 0);
@@ -160,7 +176,7 @@ let ui = { picture: 'cover', bars: true, menu: false, shade: false, pinned: fals
 const isScene = () => ui.picture !== 'cover';
 let awake = true;
 let coverImg = null;
-const peaks = new Peaks(14), peaks6 = new Peaks(6);
+const peaks = new Peaks(120), peaks6 = new Peaks(6);
 const root = document.getElementById('mp');
 const F = {}, Sh = {};           // the full layout's and the shade's live parts
 const bodies = new Map();
@@ -208,7 +224,7 @@ function buildFull() {
   // the one picture in its sunken frame: 2 px a scene pixel, 4 px in a tall enough column
   const big = TALL && HT >= 192, R = big ? 72 : 38, px = big ? 136 : 68;
   const rx = TALL ? Math.round((W - R) / 2) : 8;
-  put(rr(R, R, big ? 10 : 6, { band: 'recess', fill: fills.flat('#1a100a'), shadow: 0 }), a2(rx), a2(21), a2(R)).classList.add('at');
+  F.picFrame = put(rr(R, R, big ? 10 : 6, { band: 'recess', fill: fills.flat('#1a100a'), shadow: 0 }), a2(rx), a2(21), a2(R)); F.picFrame.classList.add('at');
   const pic = el('div', 'pic'); F.pic = put(pic, a2(rx + 2), a2(23), px);
   pic.style.width = pic.style.height = px + 'px';
   F.cov = el('canvas', 'cov'); F.cov.dataset.px = String(px); F.scn = el('canvas', 'scn'); F.scn.width = S.SW; F.scn.height = S.SH;
@@ -217,11 +233,11 @@ function buildFull() {
   drawCover(F.cov, coverImg);
   // the amber screen. Free or wide: time + bars | the song. A column: time + bars over the scrolling song.
   const LX = TALL ? 8 : 50, LY = TALL ? 21 + R + 5 : 21, lw = W - LX - 8, lh = TALL ? 30 : 38, div = TALL ? -1 : 61;
-  put(rr(lw, lh, 7, { band: 'recess', shadow: 0, fill: (x, y) => (x === div && y > 4 && y < lh - 5 ? '#2c1a0e' : y % 2 ? mix('#1c110a', '#120a05', y / lh) : mix('#20140b', '#150c06', y / lh)) }), a2(LX), a2(LY), a2(lh)).classList.add('at');
+  F.lcdFrame = put(rr(lw, lh, 7, { band: 'recess', shadow: 0, fill: (x, y) => (x === div && y > 4 && y < lh - 5 ? '#2c1a0e' : y % 2 ? mix('#1c110a', '#120a05', y / lh) : mix('#20140b', '#150c06', y / lh)) }), a2(LX), a2(LY), a2(lh)); F.lcdFrame.classList.add('at');
   const lcd = el('div', 'lcd'); F.lcd = put(lcd, a2(LX + 2), a2(LY + 2), a2(lh - 4));
   const lcdW = a2(lw - 4);
   lcd.style.width = lcdW + 'px'; lcd.style.height = a2(lh - 4) + 'px';
-  F.nb = TALL ? 10 : 14;
+  F.nb = TALL ? 10 : 14; F.bh = 10;
   F.time = at(lcd, el('span', 'time', '0:00'), TALL ? 6 : 12, TALL ? 2 : 6);
   F.bars = at(lcd, el('canvas'), TALL ? lcdW - 58 - 6 : 12, TALL ? 10 : 44);
   if (TALL) {
@@ -312,6 +328,7 @@ function fadeSlider() {
 }
 let fadeT = 0;
 function showFade(on) {
+  if (on && F.fade.classList.contains('tuck')) return;     // no room for it at this size
   clearTimeout(fadeT);
   F.fade.classList.toggle('show', on);
   F.lab.style.visibility = on ? 'hidden' : ''; F.mark.style.visibility = on ? 'hidden' : '';
@@ -389,7 +406,7 @@ function buildIdle(L) {
   // it is cut the same as the player's amber screen: pixel-stepped corners and the same sunken rim (dark above, a lit lip below).
   const aw = IW / P, ah = IHT / P, mask = rrMask(aw, ah, 6);
   box.style.clipPath = `polygon(${stepPath(mask, aw, ah)})`;
-  const ring = rr(aw, ah, 6, { band: 'recess', shadow: 0 }); ring.classList.add('iring');
+  const ring = rr(aw, ah, 6, { band: 'recess', shadow: 0 }); ring.classList.add('iring'); I.ring = ring;
   box.append(ring);
   I.cov.style.clipPath = `polygon(${stepPath(rrMask(88, 88, 5), 88, 88)})`;   // the cover's corners stepped too, as the small one's are
   L.append(box);
@@ -409,13 +426,15 @@ function stepPath(mask, w, h) {
   }
   return [...left, ...right.reverse()].join(',');
 }
-const idleAllowed = () => ui.idle !== false && !TALL && W === 212 && !shadeShown() && !!tl.state.app && !ui.menu && (!mouseIn || ui.pinned);
+const idleFits = () => (FREE ? O?.mode === 'row' && W >= 160 && HT >= 84 : !TALL && W === 212);
+const idleAllowed = () => ui.idle !== false && idleFits() && !shadeShown() && !!tl.state.app && !ui.menu && (!mouseIn || ui.pinned);
 function setIdle(on) {
   on = on && idleAllowed();
   if (on === idle) return;
   idle = on;
   document.documentElement.classList.toggle('idling', on);
-  if (on) { lyrShown = -2; paintIdle(); paintTime(true); }
+  if (!on) { clearTimeout(keysT); I.keys?.classList.remove('show'); }
+  if (on) { if (FREE) layIdle(); lyrShown = -2; paintIdle(); paintTime(true); }
   wake();
 }
 function armIdle() {
@@ -487,7 +506,7 @@ function paintIdleCover() {
  * The lines either side stay readable and fade out at the edges. A seek (or a fresh song) moves it at once, no long roll.
  */
 // the column rolls so the sung line's own middle sits in the window's middle: rows can be one or two lines tall
-const LYR_MID = (IHT - 28) / 2;
+let LYR_MID = (IHT - 28) / 2;
 let lyrBuilt = '';
 function paintLyrics(force = false) {
   if (!I.lyr) return;
@@ -533,7 +552,8 @@ function paintMode() {
   F.bars.style.display = ui.bars ? '' : 'none';
   F.time.classList.toggle('big', !ui.bars);
   F.time.style.top = ui.bars ? '6px' : '14px';
-  if (ui.bars) drawBars(F.bars, new Array(F.nb).fill(0.08), new Array(F.nb).fill(0.12));
+  if (FREE) place();
+  if (ui.bars) drawBars(F.bars, new Array(F.nb).fill(0.08), new Array(F.nb).fill(0.12), { h: F.bh });
   F.more.draw('more', !!ui.menu);
   layShade();
   if (ui.menu) setIdle(false); else armIdle();
@@ -544,7 +564,7 @@ function paintSong() {
   const s = tl.state, has = !!s.app;
   const spot = has && s.spotify;
   F.mark.style.display = spot ? '' : 'none';
-  F.lab.style.left = a2(spot ? 21 : 9) + 'px';
+  F.lab.style.left = a2(spot ? 21 : 9) + 'px'; F.labX = spot ? 21 : 9;
   F.lab.innerHTML = '';
   const b = el('b', '', spot ? 'SPOTIFY' : has ? String(s.app).toUpperCase().slice(0, 16) : 'MUSIC');
   F.lab.append(b, document.createTextNode(has ? '' : '  ·  NOTHING PLAYING'));
@@ -621,6 +641,7 @@ function paintTime(force = false) {
   if (I.fill && idle) I.fill.style.width = (dur > 0 ? Math.min(1, pos / dur) * 100 : 0).toFixed(2) + '%';
   if (idle) paintLyrics();
   const f = dur > 0 ? Math.min(1, pos / dur) : 0;
+  if (FREE && F.line) F.line.style.width = Math.max(0, Math.round((F.lineW || 0) * f)) + 'px';
   const px = sliderAt(F.sw, f).center;
   if (px !== lastPx || force) {
     lastPx = px;
@@ -664,17 +685,23 @@ function tick() {
   if (tw > bw) {
     const off = marqueeOffset(now - marqueeT0, tw, bw);
     const lap = tw + 36;
-    if (!sc.dataset.loop) { sc.dataset.loop = '1'; }
-    sc.style.transform = `translateX(${-off}px)`;
-    // the title comes round again behind itself
-    if (!sc.nextSibling || !sc.nextSibling.classList?.contains('again')) { const c2 = el('span', 'scroll again'); c2.style.cssText = sc.style.cssText; pane.append(c2); }
-    const again = sc.nextSibling; again.textContent = sc.textContent; again.style.transform = `translateX(${lap - off}px)`; again.style.top = sc.style.top; again.style.fontSize = sc.style.fontSize;
+    // the title comes round again behind itself. Only what changed is written: the same words written again made WebKit
+    // lay the title out afresh 30 times a second (2026-12-30)
+    let again = sc.nextSibling;
+    if (!again?.classList?.contains('again')) { again = el('span', 'scroll again'); again.style.cssText = sc.style.cssText; sc.after(again); }
+    if (again.textContent !== sc.textContent) again.textContent = sc.textContent;
+    const at = `translateX(${-off}px)`, next = `translateX(${lap - off}px)`;
+    if (sc.style.transform !== at) sc.style.transform = at;
+    if (again.style.transform !== next) again.style.transform = next;
+    if (again.style.top !== sc.style.top) again.style.top = sc.style.top;
+    if (again.style.fontSize !== sc.style.fontSize) again.style.fontSize = sc.style.fontSize;
   } else { sc.style.transform = ''; if (sc.nextSibling?.classList?.contains('again')) sc.nextSibling.remove(); }
   // the bars, 30 fps, only while playing and on (the screen and the shade alike)
   if (ui.bars && tl.playing && now - lastBars >= 30) {
     const dt = lastBars ? Math.min(0.1, (now - lastBars) / 1000) : 0.03; lastBars = now; barT += dt;
-    const lv = barLevels(barT);
-    if (!shadeShown()) { const l = lv.slice(0, F.nb); const pk = peaks.step(l, dt); drawBars(F.bars, l, pk); if (idle) drawBars(I.bars, l.slice(0, 10), pk.slice(0, 10)); }
+    const lv = barLevels(barT, Math.max(14, F.nb));
+    if (FREE && O?.bars) { const l6 = [lv[0], lv[2], lv[4], lv[6], lv[9], lv[12]]; drawBars(F.sbars, l6, peaks6.step(l6, dt), { h: 12 }); }
+    if (!shadeShown()) { const l = lv.slice(0, F.nb); const pk = peaks.step(l, dt); if (!F.bars.classList.contains('tuck')) drawBars(F.bars, l, pk, { h: F.bh }); if (idle) drawBars(I.bars, l.slice(0, 10), pk.slice(0, 10)); }
     else { const l6 = [lv[0], lv[2], lv[4], lv[6], lv[9], lv[12]]; drawBars(Sh.bars, l6, peaks6.step(l6, dt), { h: 12 }); }
   }
   // the scene, 10 fps
@@ -708,6 +735,7 @@ function reshape() {
 }
 function fit() {
   if (!F.L) return;                // not built yet: the build fits itself
+  if (FREE) { place(); if (idle && !idleAllowed()) setIdle(false); wake(); return; }
   reshape();
   const h = window.innerHeight;
   const shadeNow = !TALL && ui.shade && h <= SHADE_PX + 4;
@@ -726,6 +754,164 @@ window.addEventListener('resize', fit);
 window.addEventListener('famshape', fit);
 // joined or freed: the wood's square corners follow (the preload sets data-fam-sq)
 new MutationObserver(() => { if (famSq().join(' ') !== SQ) fit(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-fam-sq'] });
+
+// ---------------------------------------------------------------- any size (sheet 127)
+// The parts are the full player's own; here they are only moved, shown or put away, for whatever size the window is.
+// Letters and keys never change size. The strip is just the lowest size, so the old one (Sh) stays hidden.
+const SETS = { normal: [26, 32, 26, 19], compact: [22, 28, 22, 19], small: [18, 22, 18, 17], strip: [0, 20, 0, 17] };
+const sets = {};
+let freeKind = '', gliding = false;
+const STILL = matchMedia('(prefers-reduced-motion:reduce)');
+const bareMenu = (k) => { const r = k.getBoundingClientRect(); api.menu({ x: r.left, y: r.top, width: r.width, height: r.height }); };
+function buildFree() {
+  document.documentElement.classList.add('free');
+  warm();
+  F.coat = el('canvas', 'coat'); F.L.prepend(F.coat);
+  Sh.L.hidden = true;
+  F.bodyHost.hidden = true; F.picFrame.remove(); F.lcdFrame.remove();
+  // the keys come in four sizes; each set is made once
+  for (const k of [F.prev, F.play, F.next]) k.remove();
+  for (const [name, w] of Object.entries(SETS)) {
+    sets[name] = {};
+    [['prev', 'Previous'], ['play', 'Play / pause'], ['next', 'Next']].forEach(([id, title], i) => {
+      if (!w[i]) return;
+      const k = makeKey(w[i], w[3], () => api.cmd(id === 'play' ? 'toggle' : id));
+      k.title = title; k.draw(id); sets[name][id] = k; F.L.append(k);
+    });
+  }
+  // no room for the small keys: resting on the picture brings the menu's, and play when it has no key of its own
+  F.hPlay = makeKey(20, 14, () => api.cmd('toggle'), 'soft'); F.hPlay.title = 'Play / pause';
+  F.hMore = tkey('more', () => bareMenu(F.hMore)); F.hMore.classList.add('soft'); F.hMore.title = 'Menu';
+  F.unfold = tkey('full', () => api.shade()); F.unfold.title = 'Back to full size (or double-click)';
+  F.line = el('i', 'songline'); F.lcd.append(F.line);
+  F.sbars = el('canvas'); F.sbars.style.position = 'absolute';
+  F.L.append(F.hPlay, F.hMore, F.unfold, F.sbars);
+  F.play = { draw: (g, o) => { for (const n in sets) sets[n].play.draw(g, o); F.hPlay.draw(g, o); } };
+  for (const edge of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) root.append(edgeGrip(edge));
+}
+/** An edge or corner: the window itself follows the mouse (Player.swift), the opposite side stays where it is. */
+function edgeGrip(edge) {
+  const g = el('div', 'edge ' + edge);
+  g.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; e.stopPropagation(); cap(g, e.pointerId); api.resize(edge); });
+  g.addEventListener('dblclick', (e) => e.stopPropagation());
+  return g;
+}
+// Pulled by its left or top (Player.swift startPull): the window is all the room there is, and the player is sized in it
+// here, by the corner that stays put. Said back once it is drawn.
+let room = null, roomDue = 0, roomN = 0;
+function onRoom(m) {
+  if (!m || typeof m !== 'object') return;
+  room = m.w > 0 && m.h > 0 ? m : null; roomN = m.n;
+  if (roomDue) return;
+  let tries = 0;
+  const go = () => {
+    // the window's own change gets here a little after the word of it
+    if ((Math.abs(window.innerWidth - rm().vw) > 1 || Math.abs(window.innerHeight - rm().vh) > 1) && tries++ < 20) { roomDue = requestAnimationFrame(go); return; }
+    roomDue = 0;
+    const s = root.style, r = room, n = roomN;
+    s.position = r ? 'absolute' : ''; s.width = r ? r.w + 'px' : ''; s.height = r ? r.h + 'px' : ''; s.left = r?.right ? 'auto' : ''; s.right = r?.right ? '0' : ''; s.top = r?.bottom ? 'auto' : ''; s.bottom = r?.bottom ? '0' : '';
+    fit();
+    requestAnimationFrame(() => requestAnimationFrame(() => api.roomed(n)));
+  };
+  let last = m; const rm = () => (room ?? last);
+  roomDue = requestAnimationFrame(go);
+}
+/** Shown at r (art pixels, moved by dx, dy screen pixels), or put away. */
+function set(e, r, dx = 0, dy = 0) {
+  const was = e.at, x = r ? a2(r.x) + dx : 0, y = r ? a2(r.y) + dy : 0;
+  e.classList.toggle('tuck', !r); e.at = r ? { x, y } : null;
+  if (!r) return;
+  e.style.left = x + 'px'; e.style.top = y + 'px';
+  if (!gliding || e.classList.contains('soft')) return;
+  // over its live place, so it still keeps up with the mouse while it glides
+  if (!was) e.animate([{ opacity: 0 }, { opacity: getComputedStyle(e).opacity }], { duration: 160, easing: 'ease-out' });
+  else if (was.x !== x || was.y !== y) e.animate([{ translate: `${was.x - x}px ${was.y - y}px` }, { translate: '0px 0px' }], { duration: 220, easing: 'cubic-bezier(.32,.72,0,1)' });
+}
+const px = (e, w, h) => { e.style.width = w + 'px'; e.style.height = h + 'px'; };
+let picCut = 0;
+function place() {
+  if (!F.coat) return;
+  W = Math.max(40, Math.round((room?.w ?? window.innerWidth) / P)); HT = Math.max(26, Math.round((room?.h ?? window.innerHeight) / P));
+  if (W < 100 && HT < 40) HT = 40;
+  const o = O = layout(W, HT, ui.bars), k = o.keys, s = o.seek, v = o.vol;
+  // when a part comes or goes the others glide to their new places; while only the size changes they keep up at once
+  const kind = [o.mode, k?.set, k?.list.length, o.lcd?.kind, !!o.title, !!s, !!v].join();
+  gliding = !!freeKind && kind !== freeKind && !STILL.matches;
+  freeKind = kind;
+  px(F.L, a2(W), a2(HT));
+  paintCoat(F.coat, o, W, HT);
+  const small = Object.fromEntries([...(o.title?.keys ?? []), ...(o.tkeys ?? [])].map((q) => [q.id, q]));
+  set(F.more, small.more); set(F.pin, small.pin); set(F.fold, small.shade); set(F.close, small.close); set(F.unfold, small.full);
+  set(F.mark, o.title && { x: 9, y: 8 }); set(F.lab, o.title?.label && { x: F.labX ?? 21, y: 10 }); set(F.fade, o.title && W >= 154 && { x: 9, y: 7 });
+  if (F.fade.classList.contains('show') && F.fade.classList.contains('tuck')) showFade(false);
+  for (const n in sets) for (const id in sets[n]) set(sets[n][id], n === k?.set && k.list.find((q) => q.id === id));
+  const bare = !!o.pic && !o.title;
+  root.classList.toggle('bare', bare);
+  set(F.hMore, bare && { x: o.pic.x + o.pic.w - 14, y: o.pic.y });
+  set(F.hPlay, bare && !k && { x: o.pic.x + Math.round((o.pic.w - 20) / 2), y: o.pic.y + o.pic.h - 16 });
+  set(F.pic, o.pic && { x: o.pic.x + 2, y: o.pic.y + 2 });
+  if (o.pic && picCut !== o.pic.w) {
+    const n = picCut = o.pic.w, c = n - 4, d = a2(c);
+    px(F.pic, d, d); F.pic.style.clipPath = `polygon(${stepPath(rrMask(c, c, 4), c, c)})`;
+    px(F.cov, d, d); F.cov.dataset.px = String(d); drawCover(F.cov, coverImg);
+    // a scene keeps whole pixels: the next size up, its edges out of sight
+    const q = S.SW * Math.ceil(d / S.SW); px(F.scn, q, q); F.scn.style.left = F.scn.style.top = Math.round((d - q) / 2) + 'px';
+  }
+  placeLcd(o.lcd);
+  // a title that fits now stands still, even with the clock stopped
+  if (F.scroll.offsetWidth <= F.pane.clientWidth) { F.scroll.style.transform = ''; if (F.scroll.nextSibling?.classList?.contains('again')) F.scroll.nextSibling.remove(); }
+  set(F.sbars, o.bars);
+  set(F.seek, s); set(F.seekGrab, s, -8, -8); set(F.seekBead, s, -8, -4);
+  if (s) { F.sx = s.x; F.sw = s.w; px(F.seekGrab, a2(s.w) + 16, 26); }
+  const side = s?.times === 'sides', dy = side ? -1 : 0;
+  set(F.tPos, s?.times && (side ? { x: 8, y: s.y } : { x: s.x, y: s.ty }), 0, dy); set(F.tLen, s?.times && (side ? { x: W - 26, y: s.y } : { x: s.x + s.w, y: s.ty }), 0, dy);
+  F.tLen.classList.toggle('right', s?.times === 'above');
+  set(F.volIcon, v && { x: v.icon, y: v.y }, 0, -2); set(F.vol, v); set(F.volGrab, v, -8, -8); set(F.volBead, v, -8, -2);
+  if (v) { F.vx = v.x; F.vw = v.w; px(F.volGrab, a2(v.w) + 16, 26); F.vol.dataset.fw = ''; paintVol(Number(F.volBead.dataset.v || 0) / 100); }
+  if (idle) layIdle();
+  paintTime(true);
+}
+/** The amber screen: time and bars beside the song, or over it, or one line; with room, the bars run the whole width. */
+function placeLcd(l) {
+  set(F.lcd, l, 4, 4);
+  if (!l) return;
+  const w = a2(l.w - 4), h = a2(l.h - 4), two = l.kind === 'two', line = l.kind === 'line', tight = l.kind === 'stack' && w < 106, st = F.time.style;
+  px(F.lcd, w, h);
+  const deep = two && h >= 112, bigTime = two && !deep && !ui.bars && h >= 60;
+  F.time.classList.toggle('big', bigTime); F.time.classList.toggle('tuck', line && w < 150);
+  st.fontSize = bigTime ? '' : line ? '17px' : tight ? '24px' : '32px';
+  st.left = line ? 'auto' : (two ? 12 : 6) + 'px'; st.right = line ? '4px' : 'auto';
+  st.top = line ? Math.round((h - 17) / 2) + 'px' : bigTime ? '14px' : two || tight ? '6px' : '2px';
+  const p = F.pane.style;
+  p.left = (two ? 124 : 2) + 'px'; p.top = (two ? 6 : line ? Math.round((h - 22) / 2) : h - 23) + 'px';
+  px(F.pane, two ? w - 130 : line ? w - (w < 150 ? 6 : 52) : w - 4, line ? 22 : 24);
+  F.scroll.style.fontSize = l.kind === 'stack' ? '19px' : '22px';
+  F.sub.classList.toggle('tuck', !two); F.sub.style.width = w - 134 + 'px';
+  F.tags.classList.toggle('tuck', !two || h < 64);
+  F.line.classList.toggle('tuck', !l.line || line); F.lineW = w - 16;
+  let b = null;
+  if (deep) b = { n: Math.floor((w / 2 - 11) / 3), x: 12, y: 76, h: Math.floor((h - 82) / 2) };
+  else if (two) b = h >= 66 ? { n: 14, x: 12, y: 44, h: Math.min(13, Math.floor((h - 48) / 2)) } : null;
+  else if (!line && h >= 76) { const n = Math.floor((w / 2 - 6) / 3); b = { n, x: Math.round((w - (n * 3 - 1) * 2) / 4) * 2, y: 38, h: Math.floor((h - 64) / 2) }; }
+  else if (!line && w >= 134) b = { n: 10, x: w - 64, y: 10, h: 10 };
+  F.bars.classList.toggle('tuck', !b);
+  if (b) { const was = F.nb * 1000 + F.bh; F.nb = b.n; F.bh = b.h; F.bars.style.left = b.x + 'px'; F.bars.style.top = b.y + 'px'; if (was !== b.n * 1000 + b.h && ui.bars) { const lv = barLevels(barT, Math.max(14, b.n)).slice(0, b.n).map((q) => (tl.playing ? q : 0.08)); drawBars(F.bars, lv, lv, { h: b.h }); } }
+  if (O.bars && ui.bars && !tl.playing) drawBars(F.sbars, new Array(6).fill(0.08), new Array(6).fill(0.12), { h: 12 });
+}
+/** Idle at this size: the picture fills the inside, the words stand beside the cover. */
+function layIdle() {
+  const w = a2(W) - IN * 2, h = a2(HT) - IN * 2, key = w + 'x' + h;
+  if (I.laid === key) return;
+  I.laid = key;
+  const c = Math.min(h - 16, Math.floor(w * 0.45 / 2) * 2), k = Math.ceil(Math.max(w / SW.SW, h / 32)), st = I.box.style;
+  px(I.box, w, h);
+  st.setProperty('--iw', w + 'px'); st.setProperty('--ih', h + 'px'); st.setProperty('--ic', c + 'px'); st.setProperty('--ict', Math.round((h - c) / 2) + 'px');
+  st.setProperty('--sw', SW.SW * k + 'px'); st.setProperty('--sh', 32 * k + 'px'); st.setProperty('--sx', Math.round((w - SW.SW * k) / 2) + 'px'); st.setProperty('--sy', Math.round((h - 32 * k) / 2) + 'px');
+  st.clipPath = `polygon(${stepPath(rrMask(w / P, h / P, 6), w / P, h / P)})`;
+  I.cov.style.clipPath = `polygon(${stepPath(rrMask(c / P, c / P, 5), c / P, c / P)})`;
+  paintRing(I.ring, w / P, h / P);
+  LYR_MID = (h - 28) / 2; lyrShown = -2;
+}
 
 // ---------------------------------------------------------------- dragging and the double-click fold
 let press = null;
@@ -770,6 +956,8 @@ api.onUi((u) => {
   if (!u || typeof u !== 'object') return;
   const modeChanged = u.picture !== ui.picture || u.bars !== ui.bars || u.menu !== ui.menu || u.lyrics !== ui.lyrics || u.idle !== ui.idle, shadeChanged = u.shade !== ui.shade;
   const unpinned = ui.pinned && u.pinned === false;
+  // WebKit leaves some parts unpainted when only the page's zoom changes: everything is laid out afresh
+  if (FREE && u.big !== ui.big) for (const ms of [0, 60, 250]) setTimeout(() => { root.style.display = 'none'; void root.offsetHeight; root.style.display = ''; }, ms);
   ui = { ...ui, ...u };
   F.pin.draw('pin', ui.pinned); Sh.pin.draw('pin', ui.pinned);
   // unpinned while idle: the full player comes back (his rule); it goes idle again the usual way once the mouse leaves
@@ -779,6 +967,7 @@ api.onUi((u) => {
   if (shadeChanged) { marqueeT0 = performance.now(); fit(); }
   document.documentElement.classList.toggle('fam-through', !!ui.through);
 });
+api.onRoom?.(onRoom);
 api.onAwake((on) => { awake = on !== false; if (awake) { lastBars = 0; wake(); } });
 api.onNote?.((t) => { const was = note; note = typeof t === 'string' && t ? t.slice(0, 80) : null; paintNote(); if (was && !note) paintSong(); });
 }
@@ -787,6 +976,7 @@ window.__ready = (async () => {
   await loadTex('band.png', 'tray.png');
   try { await document.fonts.load('22px VT323'); await document.fonts.load('800 32px Figtree'); await document.fonts.ready; } catch { /* system fonts */ }
   buildFull(); buildShade();
+  if (FREE) buildFree();
   layShade(); paintMode(); paintSong(); fit();
   listen();
   api.ready();

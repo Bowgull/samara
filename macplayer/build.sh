@@ -24,6 +24,7 @@ P=../pages
 for f in miniplayer.html miniplayer.js miniplayer.css playermenu.html playermenu.js playermenu.css playerstate.js cockpit.css browser.css menuwood.css; do
   cp "$P/$f" "$APP/Contents/Resources/pages/$f"
 done
+cp Pages/speaker.html Pages/speaker.js "$APP/Contents/Resources/pages/"     # the page that plays (never shown)
 cp -R "$P/player" "$P/fonts" "$APP/Contents/Resources/pages/"
 mkdir -p "$APP/Contents/Resources/pages/art"
 cp -R "$P/art/browser" "$APP/Contents/Resources/pages/art/"

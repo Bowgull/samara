@@ -12,7 +12,8 @@ import AppKit
             NSLog("Samara Player: its pages are missing from the app; rebuild it with macplayer/build.sh")
             NSApp.terminate(nil); return
         }
-        player = PlayerWindow(files: PageFiles(root: pages), music: Music())
+        let files = PageFiles(root: pages)
+        player = PlayerWindow(files: files, music: Music(files: files))
         player.onClosed = { NSApp.terminate(nil) }     // closing the player is closing the app
         player.open()
     }

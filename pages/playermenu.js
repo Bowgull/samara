@@ -15,6 +15,8 @@ const SKATER = 'mustard';
 // ---------------------------------------------------------------- hand-placed 11x11 icons (the wood menu's tick, at 2x)
 const ICONS = {
   tick: ['...........', '...........', '..........O', '.........OO', 'O.......OO.', 'OO.....OO..', '.OO...OO...', '..OO.OO....', '...OOO.....', '....O......', '...........'],
+  // Sheet 127: a small letter and a big one
+  letters: ['...........', '.......OO..', '......OOOO.', '.....OO..OO', '.....OO..OO', '.OO..OOOOOO', 'O..O.OO..OO', 'OOOO.OO..OO', 'O..O.OO..OO', 'O..O.OO..OO', '...........'],
   // his switch (2026-11-01): a small window with the picture filling it
   idle: ['...........', 'OOOOOOOOOOO', 'O.........O', 'O.OOOOOOO.O', 'O.OOOOOOO.O', 'O.OOOOOOO.O', 'O.OOOOOOO.O', 'O.........O', 'OOOOOOOOOOO', '...........', '...........'],
   // Sheet 117: three lines of words, the middle one lit (the karaoke line)
@@ -121,6 +123,12 @@ function build(st) {
   const idl = button(st.idle !== false ? 'on' : '', { icon: icon('idle'), text: 'Idle mode', tick: st.idle !== false }, () => api.menuPick('idle', st.idle === false));
   idl.dataset.idle = st.idle !== false ? 'on' : 'off'; idl.setAttribute('role', 'menuitemcheckbox'); idl.setAttribute('aria-checked', String(st.idle !== false));
   m.append(idl);
+  // Sheet 127 (2026-12-30): everything half as big again; only where the player says it can (Samara Player on the Mac)
+  if (typeof st.big === 'boolean') {
+    const bg = button(st.big ? 'on' : '', { icon: icon('letters'), text: 'Big letters', tick: st.big }, () => api.menuPick('big', !st.big));
+    bg.dataset.big = st.big ? 'on' : 'off'; bg.setAttribute('role', 'menuitemcheckbox'); bg.setAttribute('aria-checked', String(st.big));
+    m.append(bg);
+  }
   // Spotify Connect: where the music plays. A tick on the device playing now; another one moves it there.
   m.append(Object.assign(document.createElement('div'), { className: 'sep' }));
   m.append(Object.assign(document.createElement('div'), { className: 'mhead', textContent: 'PLAY ON' }));

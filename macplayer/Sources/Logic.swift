@@ -1,5 +1,6 @@
 // Samara Player's plain rules, with no windows and no network, so the self-test can check every one. Each is a port of
 // the Samara code named beside it, kept to the same sums, so the Mac app and Samara's own player agree.
+import CoreGraphics
 import Foundation
 
 typealias JSON = [String: Any]
@@ -17,6 +18,9 @@ struct PlayerPrefs: Equatable {
     var idle = true
     var x: Int?
     var y: Int?
+    // Sheet 127 (2026-12-30): any size, in art pixels; the size the strip unfolds to; and letters half as big again
+    var w = 212, h = 104, backW = 212, backH = 104
+    var big = false
 
     /** readPrefs: a missing or odd file gives the defaults; an old file (vis + scene) is read into the new two. */
     init(_ raw: Any?) {
@@ -28,12 +32,35 @@ struct PlayerPrefs: Equatable {
         lyrics = o["lyrics"] as? Bool == true
         idle = o["idle"] as? Bool != false
         if let px = finite(o["x"]), let py = finite(o["y"]) { x = Int(px.rounded()); y = Int(py.rounded()) }
+        big = o["big"] as? Bool == true
+        // no size kept (a file from before, or one Samara wrote): the old player, folded or not
+        if let pw = finite(o["w"]), let ph = finite(o["h"]) { (w, h) = PlayerSize.clamp(pw, ph) } else { h = shade ? PlayerSize.strip : 104 }
+        shade = h < PlayerSize.folded
+        if let bw = finite(o["backW"]), let bh = finite(o["backH"]) { let b = PlayerSize.clamp(bw, bh); if b.h >= PlayerSize.folded { (backW, backH) = b } }
     }
 
     var json: JSON {
-        var j: JSON = ["picture": picture, "bars": bars, "shade": shade, "lyrics": lyrics, "idle": idle]
+        var j: JSON = ["picture": picture, "bars": bars, "shade": shade, "lyrics": lyrics, "idle": idle, "w": w, "h": h, "backW": backW, "backH": backH, "big": big]
         if let x = x, let y = y { j["x"] = x; j["y"] = y }
         return j
+    }
+}
+
+/** The sizes the player may have, in art pixels: the same sums as pages/player/sizes.js clamp(). */
+enum PlayerSize {
+    static let strip = 26, folded = 40          // the strip's height; anything under `folded` is a strip
+    static func clamp(_ w: Double, _ h: Double) -> (w: Int, h: Int) {
+        let cw = max(40, min(400, w.rounded()))
+        let lo = cw < 100 ? 40.0 : 26.0, hi = cw < 96 ? min(280, (cw * 2.4).rounded()) : 280
+        return (Int(cw), Int(max(lo, min(hi, h.rounded()))))
+    }
+    /** An edge or corner ("n", "se"...) moved by dx, dy (the Mac's way, y up); `unit` is screen pixels to an art pixel. The other side stays put. */
+    static func pulled(_ f: CGRect, edge: String, dx: Double, dy: Double, unit: Double) -> (w: Int, h: Int, frame: CGRect) {
+        let west = edge.contains("w"), north = edge.contains("n")
+        let gw = west ? -dx : edge.contains("e") ? dx : 0, gh = north ? dy : edge.contains("s") ? -dy : 0
+        let s = clamp((Double(f.width) + gw) / unit, (Double(f.height) + gh) / unit)
+        let nw = CGFloat(Double(s.w) * unit), nh = CGFloat(Double(s.h) * unit)
+        return (s.w, s.h, CGRect(x: west ? f.maxX - nw : f.minX, y: north ? f.minY : f.maxY - nh, width: nw, height: nh))
     }
 }
 
@@ -151,15 +178,17 @@ func readPlayback(_ raw: Any?, now: Double, hosts: [String]) -> RemoteNow? {
                      canSeek: disallows?["seeking"] as? Bool != true && it != nil, coverUrl: cover?["url"] as? String)
 }
 
-enum Source: String { case mac, remote, none }
+enum Source: String { case here, mac, remote, none }
 
-/** chooseSource: this Mac when it plays; else a remote device that plays; else this Mac paused; else the remote, paused. */
-func chooseSource(local: JSON?, remote: RemoteNow?) -> Source {
+/** chooseSource: this Mac when it plays; else a remote device that plays; else this Mac paused; else the remote, paused. On this Mac, the player itself (Speaker.swift) comes before Spotify's app. */
+func chooseSource(local: JSON?, remote: RemoteNow?, here: SpeakerNow? = nil) -> Source {
+    if here?.playing == true { return .here }
     let has = local?["app"] is String
     let playing = has && local?["status"] as? String == "playing"
     let rem = remote.flatMap { $0.thisMac ? nil : $0 }
     if playing { return .mac }
     if rem?.playing == true { return .remote }
+    if here != nil { return .here }
     if has { return .mac }
     if let r = rem, !r.title.isEmpty { return .remote }
     return .none
@@ -174,6 +203,52 @@ func readDevices(_ list: [JSON]) -> [JSON] {
             return ["id": d["id"] as! String, "name": n.isEmpty ? "Spotify" : n, "kind": deviceKind(d["type"]), "active": d["is_active"] as? Bool == true]
         }
 }
+
+// ---------------------------------------------------------------- playing here (Speaker.swift)
+
+/** What Spotify's page says is playing on this Mac, checked: it comes from a page off the web. */
+struct SpeakerNow: Equatable {
+    var track: String, title: String, artist: String, album: String, cover: String
+    var playing: Bool, position: Double, duration: Double, at: Double, canSeek: Bool, volume: Double?
+
+    init?(_ o: JSON) {
+        guard let paused = o["paused"] as? Bool, let p = finite(o["position"]), let d = finite(o["duration"]) else { return nil }
+        title = str(o["title"])
+        track = str(o["track"], 128)
+        if track.isEmpty { track = title }
+        if track.isEmpty { return nil }
+        artist = str(o["artist"]); album = str(o["album"]); cover = str(o["cover"], 500)
+        playing = !paused
+        duration = max(0, d)
+        position = max(0, p)
+        at = finite(o["at"]) ?? 0
+        canSeek = o["canSeek"] as? Bool != false
+        volume = finite(o["volume"]).map { max(0, min(1, $0)) }
+    }
+
+    /** As the player's page takes it: this Mac's own music, so no device is named. */
+    func message(thumb: Any) -> JSON {
+        ["t": "media.now", "v": 1, "app": "spotify", "spotify": true, "title": title, "artist": artist, "album": album,
+         "status": playing ? "playing" : "paused", "position": position, "duration": duration, "at": at, "canSeek": canSeek,
+         "volume": volume.map { $0 as Any } ?? NSNull(), "source": "pc", "device": NSNull(), "thumb": thumb]
+    }
+}
+
+/** Seconds to wait before trying again: 5, 10, 20 ... 300. */
+struct Backoff: Equatable {
+    private var n = 0
+    mutating func next() -> Double { defer { n += 1 }; return min(300, 5 * pow(2, Double(min(n, 10)))) }
+}
+
+/** The playing page stays itself; inside it, only Spotify's own player may load. */
+func speakerMayLoad(_ u: URL?, mainFrame: Bool) -> Bool {
+    guard let u = u else { return false }
+    if mainFrame { return u.scheme == "samara-player" && u.host == "app" }
+    return u.absoluteString == "about:blank" || (u.scheme == "https" && u.host == "sdk.scdn.co")
+}
+
+/** Whether a sign-in may play here (Spotify gives its permissions as one spaced line). */
+func mayStream(_ scope: String) -> Bool { scope.split(separator: " ").contains("streaming") }
 
 // ---------------------------------------------------------------- lyrics (src/lyrics.ts)
 

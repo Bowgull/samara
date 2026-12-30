@@ -113,6 +113,8 @@ import AppKit
     private var localThumb: Any = NSNull()
     private(set) var remote: RemoteNow?
     private(set) var source: Source = .none
+    private(set) var here: SpeakerNow?      // what this player itself plays
+    private var hereCover: (track: String, data: Any) = ("", NSNull())
     private var coverFor = ""
     private var coverData: Any = NSNull()
     private let send: (JSON) -> Void
@@ -123,20 +125,34 @@ import AppKit
         if l["app"] is String { l["thumb"] = localThumb }
         return l
     }
-    var localPlaying: Bool { local?["app"] is String && local?["status"] as? String == "playing" }
+    var localPlaying: Bool { here?.playing == true || local?["app"] is String && local?["status"] as? String == "playing" }
 
     func fromMac(_ m: JSON) {
         if !(m["app"] is String) { localThumb = NSNull() } else if let t = m["thumb"] { localThumb = t }
         local = m
-        let s = chooseSource(local: localNow, remote: remote)
+        let s = chooseSource(local: localNow, remote: remote, here: here)
         if s != source { source = s; send(full()); return }
         if s == .mac { var x = m; x["source"] = "pc"; send(x) }
+    }
+    /** From this player itself. True when its cover is wanted. */
+    func fromHere(_ n: SpeakerNow?) -> Bool {
+        here = n
+        let newTrack = n != nil && n!.track != hereCover.track
+        if newTrack { hereCover = (n!.track, NSNull()) }
+        let s = chooseSource(local: localNow, remote: remote, here: n)
+        if s != source || s == .here { source = s; send(full()) }
+        return newTrack && !n!.cover.isEmpty
+    }
+    func hereCover(track: String, _ data: String?) {
+        guard track == hereCover.track else { return }
+        hereCover.data = data.map { $0 as Any } ?? NSNull()
+        if source == .here { send(full()) }
     }
     /** A fresh answer from Spotify. True when its cover is wanted. */
     func fromRemote(_ r: RemoteNow?) -> Bool {
         let was = remote
         remote = r
-        let s = chooseSource(local: localNow, remote: r)
+        let s = chooseSource(local: localNow, remote: r, here: here)
         let newTrack = r != nil && r!.track != coverFor
         if newTrack { coverFor = r!.track; coverData = NSNull() }
         if s != source { source = s; send(full()) }
@@ -153,6 +169,7 @@ import AppKit
         if source == .remote, let r = remote { var m = remoteMsg(r); m["thumb"] = coverData; send(m) }
     }
     func full() -> JSON {
+        if source == .here, let n = here { return n.message(thumb: hereCover.data) }
         if source == .remote, let r = remote { var m = remoteMsg(r); m["thumb"] = coverData; return m }
         if source == .mac, var p = localNow { p["source"] = "pc"; p["device"] = NSNull(); return p }
         return ["t": "media.now", "v": 1, "app": NSNull(), "source": "none", "device": NSNull()]
@@ -225,40 +242,64 @@ import AppKit
     private var local: MacSpotify!
     private var note: String?
     private var signing = false
+    private var speaker: Speaker!
+    private var glance: Timer?
     weak var player: PlayerSink?
     private let hosts = [Host.current().localizedName ?? "", ProcessInfo.processInfo.hostName.replacingOccurrences(of: ".local", with: "")]
 
-    init() {
+    init(files: PageFiles) {
         mux = MediaMux { [weak self] m in self?.player?.media(m) }
         poller = ConnectPoller(
             fetch: { [weak self] in
                 guard let self = self else { return nil }
                 guard self.sp.connected else { throw SpotifyFail.none }
-                return readPlayback(try await self.sp.playback(), now: nowMs(), hosts: self.hosts)
+                var r = readPlayback(try await self.sp.playback(), now: nowMs(), hosts: self.hosts)
+                if let id = r?.deviceId, !id.isEmpty, id == self.speaker.deviceId { r?.thisMac = true }     // that is this player
+                return r
             },
             onState: { [weak self] r in
-                guard let self = self, self.mux.fromRemote(r), let r = r, let url = r.coverUrl else { return }
+                guard let self = self else { return }
+                if self.speaker.state == .off, self.sp.connected { self.speaker.start() }     // signed in from Samara meanwhile
+                guard self.mux.fromRemote(r), let r = r, let url = r.coverUrl else { return }
                 Task { @MainActor in self.mux.cover(track: r.track, await self.sp.cover(url)) }
             },
             onNote: { [weak self] t in
                 guard let self = self else { return }
                 self.say(t)
-                self.player?.setSignIn(self.sp.connected ? "ok" : self.signing ? "waiting" : "none")
+                self.player?.setSignIn(self.signInState)
             })
         local = MacSpotify(send: { [weak self] m in
             guard let self = self else { return }
             self.mux.fromMac(m)
             self.poller.setMacPlaying(self.mux.localPlaying)
         }, cover: { [weak self] u in await self?.sp.cover(u) })
+        speaker = Speaker(files: files,
+                          token: { [weak self] in guard let self = self else { throw SpotifyFail.none }; return try await self.sp.playToken() },
+                          listed: { [weak self] id in (try? await self?.sp.devices())?.contains { $0["id"] as? String == id } })
+        speaker.onNow = { [weak self] n in
+            guard let self = self else { return }
+            let cover = self.mux.fromHere(n)
+            self.poller.setMacPlaying(self.mux.localPlaying)
+            if cover, let n = n { Task { @MainActor in self.mux.hereCover(track: n.track, await self.sp.cover(n.cover)) } }
+        }
+        speaker.onState = { [weak self] _ in guard let self = self else { return }; self.player?.setSignIn(self.signInState) }
+        if sp.connected { speaker.start() }
     }
 
-    var signInState: String { sp.connected ? "ok" : "none" }
+    /** ok, none (the menu offers the sign-in) or waiting. An older sign-in that may not play here is asked for again. */
+    var signInState: String { signing ? "waiting" : sp.connected && speaker.state != .signin ? "ok" : "none" }
     private func say(_ t: String?) { if t == note { return }; note = t; player?.setNote(t) }
 
-    func watch(_ visible: Bool) { poller.setVisible(visible); local.watch(visible) }
+    func watch(_ visible: Bool) {
+        poller.setVisible(visible); local.watch(visible)
+        glance?.invalidate()
+        glance = visible ? Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in guard let s = self else { return }; Task { @MainActor in s.speaker.glance() } } : nil
+        glance?.tolerance = 1
+    }
 
     /** A key: this Mac's Spotify when that is what shows, else the device his account plays on. */
     func cmd(_ c: PlayerCmd) {
+        if mux.source == .here { speaker.key(c); return }
         if mux.source == .mac, local.cmd(c) { return }
         guard let r = mux.remote else { return }
         Task { @MainActor in
@@ -295,11 +336,12 @@ import AppKit
             do {
                 try await sp.signIn { NSWorkspace.shared.open($0) }
                 say(nil)
-                player?.setSignIn("ok")
                 poller.setVisible(false); poller.setVisible(true)
-            } catch SpotifyFail.api(let why) { say(String(why.prefix(80))); player?.setSignIn("none") }
-            catch { say("Spotify did not sign in."); player?.setSignIn("none") }
+                speaker.start()
+            } catch SpotifyFail.api(let why) { say(String(why.prefix(80))) }
+            catch { say("Spotify did not sign in.") }
             signing = false
+            player?.setSignIn(signInState)
         }
     }
 }
