@@ -102,8 +102,9 @@ test('a sign-in with no Client ID on this computer asks for it first, then goes 
     assert.equal(u.origin, 'http://127.0.0.1:47835');
     const n = u.searchParams.get('n')!;
     void (async () => {
-      const form = await (await fetch(url)).text();
+      const first = await fetch(url), form = await first.text();
       assert.match(form, /Client ID/);
+      assert.match(first.headers.get('content-security-policy')!, /form-action 'self' https:\/\/accounts\.spotify\.com/, 'the button may go on to Spotify');
       assert.equal((await fetch('http://127.0.0.1:47835/start?n=wrong&id=' + ID)).status, 404, 'only this sign-in\'s page');
       assert.match(await (await fetch(`http://127.0.0.1:47835/start?n=${n}&id=nonsense`)).text(), /not a Client ID/);
       const go = await fetch(`http://127.0.0.1:47835/start?n=${n}&id=${ID.toUpperCase()}`, { redirect: 'manual' });

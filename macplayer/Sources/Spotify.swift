@@ -10,6 +10,9 @@ let spotifyRedirect = "http://127.0.0.1:47835/callback"
 let spotifyScope = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
 let signInHint = "Sign in from the player’s ··· menu"
 
+/** What the sign-in's own page may do. Its button sends him on to Spotify, and Chrome holds that hop to form-action too: with only 'self' the button does nothing. */
+let signInPageRules = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.spotify.com"
+
 enum SpotifyFail: Error { case none, signin, device, premium, rate(Double), api(String) }
 
 private func isClientId(_ s: String) -> Bool { s.count == 32 && s.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
@@ -260,7 +263,7 @@ private func randomBytes(_ n: Int) -> Data { Data((0..<n).map { _ in UInt8.rando
         c.send(content: Data((h + "\r\n" + body).utf8), completion: .contentProcessed { _ in c.cancel() })
     }
     private func html(_ c: NWConnection, _ body: String, _ status: String = "200 OK") {
-        reply(c, status, ["Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"], body)
+        reply(c, status, ["Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": signInPageRules], body)
     }
 
     private func answer(_ c: NWConnection, _ req: String) {

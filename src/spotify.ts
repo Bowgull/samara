@@ -203,7 +203,8 @@ ${bad ? '<p style="color:#ff9a8a">That is not a Client ID: 32 letters and digits
       const timer = setTimeout(() => reject(new Error('The Spotify sign-in was not finished in time.')), ms);
       server = createServer((req, res) => {
         const u = new URL(req.url ?? '/', REDIRECT);
-        const html = (status: number, body: string) => res.writeHead(status, { connection: 'close', 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" }).end(body);
+        // form-action names Spotify too: Chrome holds the button's hop to Spotify to it, and with only 'self' the button does nothing
+        const html = (status: number, body: string) => res.writeHead(status, { connection: 'close', 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.spotify.com" }).end(body);
         // Samara's own first page: the Client ID (only for this sign-in's nonce)
         if (u.pathname === '/start') {
           const given = (u.searchParams.get('id') ?? '').trim().toLowerCase();

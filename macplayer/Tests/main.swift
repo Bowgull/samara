@@ -108,6 +108,7 @@ wait {
 
 // ---------------------------------------------------------------- the sign-in's form
 check(form(["b": "a b+c&d=e/", "a": "x"]) == "a=x&b=a%20b%2Bc%26d%3De%2F", "form values are fully encoded")
+check(signInPageRules.contains("form-action 'self' https://accounts.spotify.com"), "the sign-in page's button may go on to Spotify")
 check(isDeviceId("abc-_9") && !isDeviceId("a b") && !isDeviceId(""), "device ids")
 
 print(failed == 0 ? "selftest: all \(passed) passed" : "selftest: \(failed) failed, \(passed) passed")
