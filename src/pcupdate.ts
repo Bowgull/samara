@@ -19,6 +19,12 @@ import type { CheckOutcome, CheckProgress } from './updateengine.ts';
 import { swallowed } from './swallow.ts';
 import { pcInstall } from './dirs.ts';
 
+/** The files the installed launcher (Samara.exe) looks for in a release: main.ts to accept its folder at all, samara.ts to
+ *  start it. The launcher cannot be changed by an update, so every release carries both (2026-12-30: 1.64.0 to 1.67.0
+ *  had neither, and the PC refused them all). The release packer checks the same list. */
+export const LAUNCHER_FILES = ['src/main.ts', 'src/samara.ts'] as const;
+export const missingFor = (dir: string): string[] => LAUNCHER_FILES.filter((f) => !existsSync(path.join(dir, f)));
+
 export interface SamaraVersion { version: string; dir: string }
 export interface Pointer extends SamaraVersion { status: 'trial' | 'good'; previous: SamaraVersion | null; at: string }
 export interface SamaraReady { version: string; name: string; commit: string; notes: string[]; since: number; history?: Step[] }
@@ -110,7 +116,7 @@ export class SamaraUpdates {
   /** The release unpacked whole into its own folder, its libraries in, before anything points at it. */
   async prepare(m: Manifest): Promise<boolean> {
     const versions = this.file('versions'), dest = path.join(versions, m.version), part = dest + '.part', bundle = this.file(`samara-${m.version}.tgz`);
-    if (existsSync(path.join(dest, 'src', 'main.ts'))) return true;
+    if (!missingFor(dest).length) return true;
     mkdirSync(versions, { recursive: true });
     // Sheet 122: the count while it comes in (at most four times a second), then "setting it up".
     const title = titleOf(m);
@@ -127,7 +133,8 @@ export class SamaraUpdates {
       // Windows' own tar (bsdtar), so a drive letter is never read as a remote host.
       const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
       if (await run(tar, ['-xzf', bundle, '-C', part], part) !== 0) throw new Error('unpacking failed');
-      if (!existsSync(path.join(part, 'src', 'main.ts'))) throw new Error('not a Samara release');
+      const gone = missingFor(part);
+      if (gone.length) throw new Error(`this PC cannot start it (no ${gone.join(', ')})`);
       // Its libraries: the same as the version running when the lock file is the same (copied), else installed.
       const lock = (d: string) => { try { return createHash('sha256').update(readFileSync(path.join(d, 'package-lock.json'))).digest('hex'); } catch { return ''; } };
       const now = this.pointer();
@@ -152,7 +159,7 @@ export class SamaraUpdates {
   /** Restart now: the pet starts the new one next, as a trial. True when it is pointed at. */
   go(): boolean {
     const r = this.ready;
-    if (!r || !existsSync(this.file(`versions/${r.version}/src/main.ts`))) return false;
+    if (!r || missingFor(this.file(`versions/${r.version}`)).length) return false;
     const now = this.pointer();
     this.writePointer({ version: r.version, dir: `versions/${r.version}`, status: 'trial', previous: now ? { version: now.version, dir: now.dir } : null, at: new Date().toISOString() });
     this.ready = null;

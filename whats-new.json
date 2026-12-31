@@ -1665,6 +1665,16 @@
       "at": "2026-12-01T10:58:00-05:00",
       "text": "Claude's connector is called Samara now, with the lantern.",
       "kind": "fix"
+    },
+    {
+      "at": "2026-12-30T19:05:00-05:00",
+      "text": "Updates work again on the PC. It was stuck on 1.63.0.",
+      "kind": "fix"
+    },
+    {
+      "at": "2026-12-30T19:06:00-05:00",
+      "text": "The Mac can get its new engine ready again.",
+      "kind": "fix"
     }
   ]
 }

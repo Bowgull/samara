@@ -9,12 +9,12 @@ import { SamaraUpdates } from '../src/pcupdate.ts';
 
 // Windows' own tar (bsdtar), as pcupdate.ts uses: Git's GNU tar reads "C:" as a remote host.
 const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-// A pretend GitHub: a real little bundle (src/main.ts and a lock file), sealed with a test key.
+// A pretend GitHub: a real little bundle (the launcher's two files and a lock file), sealed with a test key.
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-function release(version: string, lock = 'lock-1') {
+function release(version: string, lock = 'lock-1', files = ['main.ts', 'samara.ts']) {
   const src = mkdtempSync(path.join(os.tmpdir(), 'pcu-src-'));
   mkdirSync(path.join(src, 'src'));
-  writeFileSync(path.join(src, 'src', 'main.ts'), `// samara ${version}`);
+  for (const f of files) writeFileSync(path.join(src, 'src', f), `// samara ${version}`);
   writeFileSync(path.join(src, 'package-lock.json'), lock);
   const tgz = path.join(src, 'b.tgz');
   execFileSync(TAR, ['-czf', tgz, '-C', src, 'src', 'package-lock.json']);
@@ -147,4 +147,16 @@ test('a bundle that is not a Samara release leaves nothing behind', async () => 
   assert.equal(s2.ready, null);
   assert.ok(!existsSync(path.join(root, 'versions', '2.0.0')) && !existsSync(path.join(root, 'versions', '2.0.0.part')));
   void su;
+});
+
+test('a release the launcher could not start is refused, and says which file is missing', async () => {
+  const said: string[] = [], was = console.error;
+  console.error = (...a: unknown[]) => { said.push(a.join(' ')); };
+  try {
+    const { root, su } = setup(release('2.0.0', 'lock-1', ['main.ts']));
+    await su.check('test');
+    assert.equal(su.ready, null);
+    assert.ok(!existsSync(path.join(root, 'versions', '2.0.0')));
+  } finally { console.error = was; }
+  assert.match(said.join('\n'), /cannot start it \(no src\/samara\.ts\)/);
 });

@@ -94,6 +94,8 @@ const openIt: Open = (cmd, args) => new Promise((res) => {
 });
 export interface EvsOptions { dir?: string; platform?: NodeJS.Platform; run?: Run; open?: Open; log?: (s: string) => void; loginFile?: string }
 
+const installing = new Map<string, Promise<boolean>>();
+
 export class Evs {
   readonly dir: string;
   private readonly platform: NodeJS.Platform;
@@ -111,14 +113,24 @@ export class Evs {
   }
   get python(): string { return evsPython(this.dir, this.platform); }
 
-  /** castLabs' tool, installed the first time its own Python in Samara's folder, castLabs' package from PyPI. */
-  async ensure(): Promise<boolean> {
+  /** castLabs' tool, installed the first time its own Python in Samara's folder, castLabs' package from PyPI. One install
+   *  at a time per folder: making it again empties the folder, which must never happen under another one's feet. */
+  ensure(): Promise<boolean> {
+    const now = installing.get(this.dir) ?? this.ensureOnce().finally(() => installing.delete(this.dir));
+    installing.set(this.dir, now);
+    return now;
+  }
+  private async ensureOnce(): Promise<boolean> {
     if (existsSync(this.python) && (await this.run(this.python, ['-c', 'import castlabs_evs'], { timeoutMs: 60_000 })).code === 0) return true;
     this.log('update: installing castLabs\' signing tool (once)');
     mkdirSync(path.dirname(this.dir), { recursive: true });
     const base = this.platform === 'win32' ? 'python' : '/usr/bin/python3';
-    if ((await this.run(base, ['-m', 'venv', this.dir], { timeoutMs: 5 * 60_000 })).code !== 0) { this.log('update: could not make a Python for castLabs\' tool'); return false; }
-    const pip = await this.run(this.python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--upgrade', 'castlabs-evs'], { timeoutMs: 10 * 60_000 });
+    // --clear: a folder left by a Python that is gone (2026-12-30, Homebrew removed 3.14) is made afresh; without it,
+    // Python stops at the old dead links and no engine is ever signed again.
+    if ((await this.run(base, ['-m', 'venv', '--clear', this.dir], { timeoutMs: 5 * 60_000 })).code !== 0) { this.log('update: could not make a Python for castLabs\' tool'); return false; }
+    // Ready-made files only: on the Mac's own Python 3.9 the newest cryptography has none, and pip would fetch a whole Rust
+    // compiler and build it (tried 2026-12-30: load 80 on his Mac). With this it takes the newest version that has them.
+    const pip = await this.run(this.python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary', ':all:', '--upgrade', 'castlabs-evs'], { timeoutMs: 10 * 60_000 });
     if (pip.code !== 0) { this.log('update: installing castLabs\' tool failed: ' + pip.text.split(/\r?\n/).filter(Boolean).slice(-2).join(' | ')); return false; }
     return true;
   }

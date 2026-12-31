@@ -22,6 +22,10 @@ const pem = process.env.SAMARA_RELEASE_KEY;
 if (!pem) { console.error('SAMARA_RELEASE_KEY is not set: a release is never published unstamped'); process.exit(2); }
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const shell = repo;
+// 2026-12-30: 1.64.0 to 1.65.1 went out without the files the PC's launcher starts, so the PC never took them.
+const { missingFor } = await import('../../src/pcupdate.ts');
+const gone = missingFor(shell);
+if (gone.length) { console.error(`The PC could not start this release: no ${gone.join(', ')}`); process.exit(2); }
 mkdirSync(out, { recursive: true });
 
 // Same files and order as macBrowserBundle, plus assets/ when there is one (2026-11-25: Samara's own repo has none; its
