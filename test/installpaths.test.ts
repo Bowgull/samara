@@ -52,7 +52,7 @@ test('Mac script: an engine not signed for video is never put in; the video sign
 test('Mac script with an engine: the stage refuses to build when the engine is not signed (run for real)', { skip: process.platform !== 'darwin' && 'the Mac script runs on a Mac' }, () => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'ip-home-'));
   const app = path.join(home, 'castlabs', 'Electron.app'); mkdirSync(app, { recursive: true });
-  const f = bashOk(macUpdateScript({ ...base, bundle: '', engine: { app, version: '44.9.3' } }));
+  const f = bashOk(macUpdateScript({ ...base, bundle: '', where: { dir: path.join(home, 'new'), name: 'Test', id: 'a.b' }, engine: { app, version: '44.9.3' } }));
   let out = ''; try { execFileSync('bash', [f, 'prepare'], { env: { ...process.env, HOME: home }, stdio: 'pipe' }); } catch (e) { out = String((e as { stdout: Buffer }).stdout); }
   assert.match(out, /not signed for video/);
 });

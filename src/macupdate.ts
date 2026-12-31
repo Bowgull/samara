@@ -83,7 +83,7 @@ clear_old() { [ -d "$OLD" ] && proven || return 0; rm -rf "$OLD" 2>/dev/null || 
 # The staged folder belongs to one script at a time (flock on descriptor 8, inherited by every helper like the one in
 # maclock.ts): the one that makes a new Samara there, or the one that puts it in.
 hold_stage() {
-  exec 8>>"$STAGE.lock" || return 1
+  mkdir -p "$BR" && exec 8>>"$STAGE.lock" || return 1   # a new Mac has no folder yet
   /usr/bin/perl -e 'open(my $f, ">>&=8") or exit 2; exit(flock($f, 6) ? 0 : 1)' || { exec 8>&-; return 1; }
 }
 let_stage() { exec 8>&-; }
