@@ -450,11 +450,14 @@ test('Mac: only the Samara that is the trial marks it good, never the one it rep
   const st = new MacStage(p, { run: fakeRun(p, calls), log: () => {}, changed: () => {} });
   const old = new MacSamara(p, st, { fetch: (async () => res('', false)) as never, log: () => {}, changed: () => {}, pub: PUB });   // started as 1.23.0, good
   writeFileSync(p.installed, JSON.stringify({ version: '1.25.1', commit: 'e'.repeat(12), status: 'trial' }));   // the script put 1.25.1 in
+  const trying = path.join(p.br, 'trying'); writeFileSync(trying, '');
   old.markGood();
   assert.equal(JSON.parse(readFileSync(p.installed, 'utf8')).status, 'trial', 'the old one does not vouch for the new one');
+  assert.ok(existsSync(trying), 'and nothing may be deleted yet');
   const fresh = new MacSamara(p, st, { fetch: (async () => res('', false)) as never, log: () => {}, changed: () => {}, pub: PUB });   // 1.25.1 starts
   fresh.markGood();
   assert.equal(JSON.parse(readFileSync(p.installed, 'utf8')).status, 'good');
+  assert.ok(!existsSync(trying)); writeFileSync(trying, ''); fresh.markGood(); assert.ok(!existsSync(trying), 'also after a power cut before the list was written');
 });
 
 // 2026-11-20: an old copy is deleted, never sent to the Trash.
@@ -488,4 +491,36 @@ test('Mac: a staged release comes off the key when the PC says it was turned bac
   await s.check('the PC turned it back');
   assert.equal(s.ready(), null, 'off the key');
   assert.ok(s.lists.blocked('1.31.0'));
+});
+
+test('Mac engine: the engine he has, still without the lock, is offered again and comes locked; a locked Samara is left alone', { skip: process.platform === 'win32' && 'Mac paths: the Mac script is built for a Mac' }, async () => {
+  const p = macHome(), m = seal(engineManifest());
+  const fetch = async (url: string) => url.includes('api.github.com') ? res(JSON.stringify([{ tag_name: 'engine-v44.9.3' }])) : url.endsWith('engine.json') ? res(m.text) : url.endsWith('engine.sig') ? res(m.sig) : url.endsWith('.zip') ? res(ZIP) : res('', false);
+  const wire = (app: string) => path.join(app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework');
+  const engine = (app: string) => { mkdirSync(path.join(path.dirname(wire(app)), 'Resources'), { recursive: true }); writeFileSync(path.join(path.dirname(wire(app)), 'Resources', 'Electron Framework.sig'), 's'); writeFileSync(wire(app), Buffer.concat([Buffer.from(SENTINEL), Buffer.from([1, 9]), Buffer.from('101100011')])); };
+  const app = path.join(p.listener, 'Samara.app'); engine(app);
+  const evs = { verify: async () => true, sign: async () => 'ok', loginStamp: () => 0 } as unknown as Evs;
+  const make = () => { const st = new MacStage(p, { run: fakeRun(p, []), log: () => {}, changed: () => {} }); return { st, e: new MacEngine(p, st, { plat: () => 'darwin-x64', fetch: fetch as never, log: () => {}, changed: () => {}, evs, unzip: async (_z: string, into: string) => { engine(path.join(into, 'Electron.app')); return true; }, have: () => '44.9.3', pub: PUB, checkEngine: async () => true, app: () => app }) }; };
+  const a = make(); await a.e.check('test');
+  for (let i = 0; i < 150 && !a.e.ready(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(a.e.ready()?.title, "Samara's engine 44.9.3, with your logins locked");
+  assert.equal(a.st.engine?.locked, true);
+  mkdirSync(path.join(app, 'Contents', 'Resources'), { recursive: true }); writeFileSync(path.join(app, 'Contents', 'Resources', 'app.asar'), '');
+  const b = make(); await b.e.check('test'); assert.equal(b.st.engine, null);
+});
+
+test('Mac engine: an older engine is never offered in place of his; a build that failed is tried again; the engine he goes back from is not offered', { skip: process.platform === 'win32' && 'Mac paths: the Mac script is built for a Mac' }, async () => {
+  const p = macHome(), m = seal(engineManifest());
+  const fetch = async (url: string) => url.includes('api.github.com') ? res(JSON.stringify([{ tag_name: 'engine-v44.9.3' }])) : url.endsWith('engine.json') ? res(m.text) : url.endsWith('engine.sig') ? res(m.sig) : url.endsWith('.zip') ? res(ZIP) : res('', false);
+  const wire = (app: string) => path.join(app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework');
+  const engine = (app: string) => { mkdirSync(path.join(path.dirname(wire(app)), 'Resources'), { recursive: true }); writeFileSync(path.join(path.dirname(wire(app)), 'Resources', 'Electron Framework.sig'), 's'); writeFileSync(wire(app), Buffer.concat([Buffer.from(SENTINEL), Buffer.from([1, 9]), Buffer.from('101100011')])); };
+  const app = path.join(p.listener, 'Samara.app'); engine(app);
+  const evs = { verify: async () => true, sign: async () => 'ok', loginStamp: () => 0 } as unknown as Evs;
+  let fails = 1, runs = 0; const good = fakeRun(p, []);
+  const run: typeof good = async (...a) => { runs++; return fails-- > 0 ? 1 : good(...a); };
+  const make = (have: string) => { const st = new MacStage(p, { run, log: () => {}, changed: () => {} }); return { st, e: new MacEngine(p, st, { plat: () => 'darwin-x64', fetch: fetch as never, log: () => {}, changed: () => {}, evs, unzip: async (_z: string, into: string) => { engine(path.join(into, 'Electron.app')); return true; }, have: () => have, pub: PUB, checkEngine: async () => true, app: () => app }) }; };
+  const newerHis = make('44.9.4'); await newerHis.e.check('test'); assert.equal(newerHis.st.engine, null); assert.equal(runs, 0);
+  const a = make('44.9.3'); await a.e.check('test'); await a.st.whenBuilt(); assert.equal(a.e.ready(), null, 'the first build failed');
+  await a.e.check('test'); await a.st.whenBuilt(); assert.equal(a.e.ready()?.version, '44.9.3'); assert.equal(runs, 2);
+  a.e.file(); const b = make('44.9.3'); await b.e.check('test'); assert.equal(b.st.engine, null, 'put away');
 });

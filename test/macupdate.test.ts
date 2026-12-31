@@ -47,7 +47,7 @@ test('when macOS will not open Samara, its own program is started instead, and t
 
 test('the old Samara is closed for sure before its insides move, and every reopen goes through launch', () => {
   const s = macUpdateScript(ok);
-  assert.ok(s.indexOf('pkill -KILL') < s.indexOf('mv "$APP/Contents"'));
+  assert.ok(s.indexOf('pkill -KILL') < s.indexOf('exchange "$APP/Contents"'));
   assert.equal(s.match(/^\s*open -a "\$APP"\s*$/gm), null);
   assert.doesNotMatch(s, /trap 'open -a/);
 });
@@ -62,7 +62,7 @@ test('a slow start is kept; only a start that dies, or none at all in four minut
     writeFileSync(path.join(d, 'BR/installed.json'), '{"status":"trial"}');
     // alive: one letter per check, y = running, n = not; the check after the last letter repeats it.
     const out = execFileSync('bash', ['-c', `n=0; sleep() { n=$((n+1)); }; running() { c='${alive}'; i=$(( n <= \${#c} ? n : \${#c} )); [ "\${c:i-1:1}" = y ]; }
-      launch() { echo launched; }; BR='${d}/BR'; RB='${d}/RB'; APP='${d}/APP'; VERSION=1.0.0
+      launch() { echo launched; }; go_back() { :; }; BR='${d}/BR'; RB='${d}/RB'; APP='${d}/APP'; VERSION=1.0.0
       ${watch}
       echo kept`]).toString();
     return out.includes('putting the old one back') ? 'back' : 'kept';
@@ -92,7 +92,7 @@ test('a good install that is not running is opened again, never left closed', ()
   const d = mkdtempSync(path.join(os.tmpdir(), 'mu-'));
   execFileSync('mkdir', ['-p', path.join(d, 'BR'), path.join(d, 'RB/Samara.app/Contents'), path.join(d, 'APP/Contents')]);
   writeFileSync(path.join(d, 'BR/installed.json'), '{"status":"good"}');
-  const out = execFileSync('bash', ['-c', `sleep() { :; }; running() { return 1; }; launch() { echo launched; }; BR='${d}/BR'; RB='${d}/RB'; APP='${d}/APP'; VERSION=1.0.0
+  const out = execFileSync('bash', ['-c', `${/^good_now\(\).*$/m.exec(macUpdateScript(ok))![0]}; clear_old() { :; }; sleep() { :; }; running() { return 1; }; launch() { echo launched; }; BR='${d}/BR'; RB='${d}/RB'; APP='${d}/APP'; VERSION=1.0.0
     ${watch}
     echo end`]).toString();
   assert.match(out, /launched/);
@@ -113,8 +113,8 @@ const retireRun = (what: string, refuse = false) => {
   const fn = s.slice(s.indexOf('OLD="$BR/old"'), s.indexOf('[ "$PHASE" = "swap" ]'));
   const home = mkdtempSync(path.join(os.tmpdir(), 'mu-home-')), br = path.join(home, 'br');
   const copy = path.join(br, 'staged', 'Samara.app', 'Contents');
-  mkdirSync(copy, { recursive: true }); writeFileSync(path.join(copy, 'Info.plist'), 'x');
-  const out = execFileSync('bash', ['-c', `set -e; HOME='${home}'; BR='${br}'\n${refuse ? 'rm() { return 1; }\n' : ''}${fn}\n${what}\necho done`]).toString();
+  mkdirSync(copy, { recursive: true }); writeFileSync(path.join(copy, 'Info.plist'), 'x'); writeFileSync(path.join(br, 'installed.json'), '{"status":"good"}');
+  const out = execFileSync('bash', ['-c', `set -e; HOME='${home}'; BR='${br}'; PHASE=prepare\n${refuse ? 'rm() { return 1; }\n' : ''}${fn}\n${what}\necho done`]).toString();
   return { home, br, out };
 };
 
@@ -137,7 +137,7 @@ test('when macOS refuses the delete, the copy waits in browser/old (never the Tr
 
 test('the next update deletes what waited in browser/old', () => {
   const { br } = retireRun('retire "$BR/staged" staged', true);
-  execFileSync('bash', ['-c', `BR='${br}'\n${(() => { const s = macUpdateScript(ok); return s.slice(s.indexOf('OLD="$BR/old"'), s.indexOf('[ "$PHASE" = "swap" ]')); })()}\nclear_old`]);
+  execFileSync('bash', ['-c', `BR='${br}'; PHASE=prepare\n${(() => { const s = macUpdateScript(ok); return s.slice(s.indexOf('OLD="$BR/old"'), s.indexOf('[ "$PHASE" = "swap" ]')); })()}\nclear_old`]);
   assert.ok(!existsSync(path.join(br, 'old')));
 });
 

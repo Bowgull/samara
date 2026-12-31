@@ -4,14 +4,17 @@
 // tabs, history and logins. Money sites never travel. When the PC is off it works on its own and catches up later.
 //
 // Run as the "Samara" app the Mac setup makes (Samara.app in ~/Applications). It can be his default browser (his yes).
-import { app, globalShortcut, Menu, nativeImage, net } from 'electron';
-import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { app, dialog, globalShortcut, Menu, nativeImage, net, session } from 'electron';
+import { existsSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs';
+import { statSync as realStat } from 'original-fs';
 import { MacEngine, MacPaths, MacSamara, MacStage } from './macsource.ts';
 import { secureDns } from './privacy.ts';
 import { checkIntegrity, sayIntegrity } from './integrity.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
+import { mendIfCut, early, moving, replaced, overtaken, spare } from './maclock.ts';
+import { readable, relock } from './relock.ts';
 import { readJson, saveJson, saveText } from './store.ts';
 import { catchStrays, openLog } from './log.ts';
 import { utcStamp } from './clock.ts';
@@ -30,7 +33,7 @@ import { homeGate, myTailnetAddr } from './homeroute.ts';
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { DirectClient, DIRECT_PORT } from './directsync.ts';
-import { macAppName, macHome } from './dirs.ts';
+import { macHome, nameHere } from './dirs.ts';
 
 const HERE = import.meta.dirname;
 // His existing folders and the app's old name on a Mac that had the old Samara (dirs.ts: his Keychain item).
@@ -39,7 +42,7 @@ const SYNC_PORT = 47832;   // the brain's hook port on the PC
 /** Sheet 21: the front desk on this Mac asks here for a drawn card (frontdesk.ts MAC_CARD_PORT). */
 const CARD_PORT = 47843;
 
-app.setName(macAppName());
+app.setName(nameHere());
 // Started from the Dock there is no terminal: what it says goes to a log beside its settings (samara.log, kept small:
 // emptied past 2 MB).
 {
@@ -60,9 +63,29 @@ const openUrl = (u: string) => {
 // A link he clicked while the companion is his default browser. It can arrive before the app is ready.
 app.on('open-url', (e, u) => { e.preventDefault(); openUrl(u); });
 
+// Never from a copy that only waits among the updates: before the one-at-a-time lock, and before any login.
+if (spare(process.execPath, new MacPaths(LISTENER).br)) { console.log('samara: this is a spare copy, not the one in its place; closing'); app.exit(0); }
 // A second copy only hands over and leaves: nothing below may start in it (its servers and window raced the first one's).
 const solo = app.requestSingleInstanceLock();
 if (!solo) app.quit();
+// Going back is changing the logins and the app right now: not opened in the middle of it (its script opens Samara after).
+if (solo && moving(app.getPath('userData'))) { console.log('samara: going back is under way; closing until it is done'); app.exit(0); }
+else if (solo && early(app.getPath('userData'), process.getCreationTime() ?? performance.timeOrigin, path.resolve(process.execPath, '../..'))) { console.log('samara: it was being changed while this one started; closing'); app.exit(0); }
+else if (solo && /\.app\/Contents\/Resources\/app$/.test(app.getAppPath()) && overtaken(app.getAppPath(), realStat)) { console.log('samara: a locked Samara took this one\'s place while it started; closing'); app.exit(0); }
+else if (solo && app.getAppPath().endsWith('.asar') && replaced(app.getAppPath(), realStat)) { console.log('samara: another Samara took this one\'s place while it started; closing'); app.exit(0); }
+else if (solo && app.getAppPath().endsWith('.asar')) {
+  // The note can still be there with its script gone: cut short. moving() saw that nothing of that script runs any more.
+  const note = path.join(app.getPath('userData'), 'moving');
+  for (let i = 1; ; i++) {
+    try { const n = mendIfCut(app.getPath('userData'), new MacPaths(LISTENER).br); if (n) console.log(`samara: going back was cut short; ${n} login files are in their places again`); try { if (existsSync(note)) { const t = new Date(); utimesSync(path.join(app.getPath('userData'), 'moved-at'), t, t); } rmSync(note, { force: true }); } catch { /* only looked at again next time */ } break; }
+    catch (e) {
+      console.error('samara: mending the logins: ' + (e as Error).message);
+      if (i < 5) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); continue; }
+      dialog.showErrorBox('Samara could not open', 'Your logins could not be put back in place yet. Nothing is lost. Open Samara again to try once more.');
+      app.exit(1); break;
+    }
+  }
+}
 
 app.whenReady().then(async () => {
   if (!solo) return;
@@ -132,6 +155,18 @@ app.whenReady().then(async () => {
       send: (url) => toPc({ t: 'watch.topc', url }, 'the PC is not reachable, so it was not sent'),
     },
   };
+  // Locked engine: the logins saved before the lock are saved again, locked (relock.ts). Before any page can open, so no
+  // site changes a login meanwhile. At most 20 s (his Keychain box may be up): what is left waits for the next start.
+  if (app.getAppPath().endsWith('.asar')) {
+    let late = false;
+    const all = (async () => {
+      for (const s of [session.defaultSession, session.fromPartition('persist:samara')]) {
+        const rows = s.storagePath ? await readable(path.join(s.storagePath, 'Cookies')) : [];
+        if (rows.length) { const r = await relock(s.cookies, rows, () => late); console.log(`samara: ${r.saved} logins from before the lock are locked now${r.left ? `, ${r.left} wait for the next start` : ''}`); }
+      }
+    })().catch((e: Error) => console.log('samara: locking the older logins: ' + e.message));
+    await Promise.race([all, new Promise<void>((r) => setTimeout(() => { late = true; r(); }, 20_000))]);
+  }
   const base = await samaraBase(platform, deps);
   // The MOCKUPS trail on the Mac (2026-10-22): there is no companion repo here, but pages from the Mac's own Claude
   // sessions (their repos, or live local pages) land in it. It reads versions with git, so it is on only when Apple's

@@ -8,7 +8,7 @@
 // either way (the app's display name, windows and menus).
 //
 // The old name is built from pieces: this repo is public and keeps that name out of its text (test/scrub.test.ts).
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -18,15 +18,32 @@ export const OLD = ['A', 'ang'].join('');
 /** The old place when it is there, else the new one. */
 export const pick = (old: string, now: string, exists: Exists = existsSync): string => (exists(old) ? old : now);
 
+/** Is it there? Only a plain "not there" is no. A look that fails is tried again for two seconds. Still an error, in
+ *  a folder that can be looked in: something is there, for a name that is not there says so. When that folder cannot be
+ *  looked in either it throws: Samara must not start on another profile, away from his logins (2026-12-30). */
+export const there = (p: string, look: (p: string) => unknown = statSync): boolean => {
+  for (let i = 1; ; i++) {
+    try { look(p); return true; } catch (e) {
+      const c = (e as NodeJS.ErrnoException).code; if (c === 'ENOENT' || c === 'ENOTDIR') return false;
+      if (i === 10) { try { look(path.dirname(p) + '/.'); } catch { throw e; } return true; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+};
 const support = (home: string) => path.join(home, 'Library', 'Application Support');
 /** Mac: Electron's own folder (cookies, logins, settings) is named after the app, and so is the Keychain item that
  *  unlocks them: the old name while his old folder is there. */
-export const macAppName = (home = os.homedir(), exists: Exists = existsSync): string => (exists(path.join(support(home), OLD)) ? OLD : 'Samara');
+export const macAppName = (home = os.homedir(), exists: Exists = there): string => (exists(path.join(support(home), OLD)) ? OLD : 'Samara');
 /** Mac: the updates, engines, castLabs' tool and Bitwarden's (the old "...Listener" folder). */
-export const macHome = (home = os.homedir(), exists: Exists = existsSync): string => pick(path.join(support(home), OLD + 'Listener'), path.join(support(home), 'Samara'), exists);
+export const macHome = (home = os.homedir(), exists: Exists = there): string => pick(path.join(support(home), OLD + 'Listener'), path.join(support(home), 'Samara'), exists);
 /** Mac: the bundle id. Kept as it was on a Mac that has it, so the Keychain, camera and microphone answers and the
  *  Dock still know the app. */
-export const macBundleId = (home = os.homedir(), exists: Exists = existsSync): string => (macAppName(home, exists) === OLD ? `com.${OLD.toLowerCase()}.browser` : 'com.bowgull.samara');
+export const macBundleId = (home = os.homedir(), exists: Exists = there): string => (macAppName(home, exists) === OLD ? `com.${OLD.toLowerCase()}.browser` : 'com.bowgull.samara');
+/** The name this Samara runs under, looked up once: its scripts must be about the very profile it has open, and a second
+ *  look that fails for a moment would say another one. */
+let running = '';
+export const nameHere = (look: () => string = macAppName): string => (running ||= look());
+export const idHere = (): string => macBundleId('', () => nameHere() === OLD);
 
 type Env = NodeJS.ProcessEnv;
 const roaming = (env: Env, home: string) => env.APPDATA ?? path.join(home, 'AppData', 'Roaming');

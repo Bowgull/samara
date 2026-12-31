@@ -56,7 +56,7 @@ export class DrmRuntime {
     this.close();
 
     this.child = spawn(drmElectron(this.deps.shellDir), [path.join(this.deps.codeDir ?? this.deps.shellDir, 'drm', 'main.ts')], {
-      cwd: this.deps.shellDir,
+      cwd: this.deps.shellDir.endsWith('.asar') ? path.dirname(this.deps.shellDir) : this.deps.shellDir,   // a sealed file is no folder to start in
       env: { ...process.env, SAMARA_STATE_DIR: this.deps.stateDir, SAMARA_DRM_URL: url, SAMARA_DRM_MODE: mode },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

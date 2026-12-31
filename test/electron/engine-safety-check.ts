@@ -27,6 +27,8 @@ app.on('window-all-closed', () => { /* the test decides */ });
 app.on('child-process-gone', (_e, d) => console.log(`INFO  child process gone  -- ${d.type} ${d.reason} ${d.exitCode}`));
 app.on('render-process-gone', (_e, _wc, d) => console.log(`INFO  page process gone  -- ${d.reason} ${d.exitCode}`));
 app.dock?.hide();
+// A pretend Keychain: this check keeps nothing, so it never needs his real one (or a Keychain box on his screen).
+if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 
 const castlabs = Boolean((await import('electron') as any).components);
 // The switches Samara runs castLabs with (main.ts, samara.ts): protected video decrypted in software, never an overlay.

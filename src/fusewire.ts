@@ -10,7 +10,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 export const SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
 /** Electron's fuse order (FuseV1Options). */
-export const FUSE = { RunAsNode: 0, EnableCookieEncryption: 1, EnableNodeOptionsEnvironmentVariable: 2, EnableNodeCliInspectArguments: 3 } as const;
+export const FUSE = { RunAsNode: 0, EnableCookieEncryption: 1, EnableNodeOptionsEnvironmentVariable: 2, EnableNodeCliInspectArguments: 3, EnableEmbeddedAsarIntegrityValidation: 4, OnlyLoadAppFromAsar: 5,
+  LoadBrowserProcessSpecificV8Snapshot: 6, GrantFileProtocolExtraPrivileges: 7 } as const;
 const ON = 0x31, OFF = 0x30, REMOVED = 0x72;
 
 /** What Samara sets. `lock`: the login lock; `closeBackdoors`: no running as Node, no NODE_OPTIONS, no inspector. */

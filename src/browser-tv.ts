@@ -584,7 +584,10 @@ export const TvPart = {
     // The panels' layer sooner: the ⋯ menu is often the first thing he clicks. Until it has loaded, the band opens its
     // panels the old way (on a picture of the page).
     w.once('ready-to-show', () => setTimeout(() => { if (w.isDestroyed() || p.win !== w) return; const was = this.pane; this.pane = p; this.floatView(); this.pane = was; }, 600));
-    w.webContents.once('did-finish-load', () => {
+    let pageHere = false;
+    w.webContents.on('did-finish-load', () => {
+      if (pageHere || !w.webContents.getURL().startsWith(`${this.o.origin}/browser.html`)) return;   // once, for its own page
+      pageHere = true;
       this.pane = p;
       // Made by dragging a tab out: that tab moves in, live.
       if (bring) {
@@ -608,7 +611,21 @@ export const TvPart = {
       // Sheet 115: Claude's tabs from before the restart come back after his own.
       setTimeout(() => { void this.restoreClaude(); }, 1500);
     });
-    void w.loadURL(`${this.o.origin}/browser.html`);
+    // 2026-12-30 (his blank window after an update): a Keychain box left up over about 15 s ends Chromium's network process,
+    // and the window's own page was lost with it, with no error. Not loading and not here after 5 s: asked for again
+    // (window-lost-check). A slow one that is still loading is left alone for 20 s, then longer.
+    const load = (again: number): void => {
+      void w.loadURL(`${this.o.origin}/browser.html`).catch(() => { /* asked for again below */ });
+      let waited = 0;
+      const look = setInterval(() => {
+        waited += 5;
+        if (pageHere || w.isDestroyed()) { clearInterval(look); return; }
+        if (waited < 20 * (5 - again) && w.webContents.isLoadingMainFrame()) return;
+        clearInterval(look);
+        if (again) { console.log('shell: browser: the window came up with no page in it; loading it again'); load(again - 1); }
+      }, 5000);
+    };
+    load(4);
     // The continuous snapshot, and putting idle tabs to sleep: once for the whole browser.
     // On the scheduler (2026-10-30), never quiet-held: the snapshot is his tabs surviving a crash.
     // The login look stays a plain 1.5 s poll: it drives what the page shows.

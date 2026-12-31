@@ -41,6 +41,7 @@ tray-motion-check.ts
 twitch-resync-check.ts
 update-check-check.ts
 wake-check.ts
+window-lost-check.ts
 rail-start-check.ts
 rail-earlier-check.ts
 fence-check.ts
