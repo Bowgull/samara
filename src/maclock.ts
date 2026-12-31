@@ -149,7 +149,7 @@ export function dropOldLogins(br: string, now = Date.now()): boolean {
   try {
     for (const n of readdirSync(br)) if (/^logins-before-lock\.part-\w{6}$/.test(n)) rmSync(path.join(br, n), { recursive: true, force: true });
     if (!existsSync(dir) || now - statSync(dir).mtimeMs < WEEK) return false;   // no age, no deleting
-    const part = mkdtempSync(dir + '.part-'); renameSync(dir, part);   // its name goes first: half deleted, it must never look kept
+    const part = mkdtempSync(dir + '.part-'); renameSync(dir, path.join(part, 'x'));   // its name goes first: half deleted, it must never look kept
     rmSync(part, { recursive: true, force: true });
     return true;
   } catch { return false; }   // macOS would not: tried again at the next check
