@@ -24,6 +24,8 @@ const support = (home: string) => path.join(home, 'Library', 'Application Suppor
 export const macAppName = (home = os.homedir(), exists: Exists = existsSync): string => (exists(path.join(support(home), OLD)) ? OLD : 'Samara');
 /** Mac: the updates, engines, castLabs' tool and Bitwarden's (the old "...Listener" folder). */
 export const macHome = (home = os.homedir(), exists: Exists = existsSync): string => pick(path.join(support(home), OLD + 'Listener'), path.join(support(home), 'Samara'), exists);
+/** Mac: the companion's own folder, where its brain writes the password for Samara's link (companion.token). */
+export const macCompanionState = (home = os.homedir()): string => path.join(support(home), OLD);
 /** Mac: the bundle id. Kept as it was on a Mac that has it, so the Keychain, camera and microphone answers and the
  *  Dock still know the app. */
 export const macBundleId = (home = os.homedir(), exists: Exists = existsSync): string => (macAppName(home, exists) === OLD ? `com.${OLD.toLowerCase()}.browser` : 'com.bowgull.samara');

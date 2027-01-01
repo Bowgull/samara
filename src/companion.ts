@@ -26,6 +26,8 @@ export interface LinkOptions {
   asPet?: boolean;
   /** Says hello as Samara, so the companion treats it as the browser rather than one of its own windows. */
   role?: 'samara';
+  /** More for Samara's hello, read as it says it (brainnotices.ts: whether a window is open). */
+  hello?: () => Record<string, unknown>;
 }
 
 export class CompanionLink {
@@ -62,7 +64,7 @@ export class CompanionLink {
       this.connected = true;
       this.o.onConnected?.(true);
       this.send(this.o.asPet ? { t: 'hello', v: 1, client: 'desktop', pid: process.pid } as never
-        : this.o.role === 'samara' ? { t: 'hello', v: 1, client: 'desktop', shell: true, role: 'samara', pid: process.pid, bubble: false } as never
+        : this.o.role === 'samara' ? { t: 'hello', v: 1, client: 'desktop', shell: true, role: 'samara', pid: process.pid, bubble: false, ...this.o.hello?.() } as never
         : { t: 'hello', v: 1, client: 'desktop', shell: true, pid: process.pid, bubble: false });
     });
     ws.on('message', d => {

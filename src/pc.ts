@@ -20,6 +20,7 @@ import { secureDns } from './privacy.ts';
 import { checkIntegrity, sayIntegrity } from './integrity.ts';
 import { bootDeps } from './bootdeps.ts';
 import { CompanionLink } from './companion.ts';
+import { BrainNotices, noticeHost } from './brainnotices.ts';
 import { catchStrays, openLog } from './log.ts';
 import { localStamp } from './clock.ts';
 import { planDoorClient } from './plandoor.ts';
@@ -162,10 +163,16 @@ const direct = new DirectHost({
     void s?.link(false).then(() => { if (link.connected) link.send({ t: 'bsync.ping' } as never); });
   },
 });
-const link = new CompanionLink({
-  port: PORT, stateDir: STATE_DIR, role: 'samara',
+/** 2026-11-30: what needs him, from the companion's brain, as Samara's own notices (brainnotices.ts). */
+const brainNotices: BrainNotices = new BrainNotices({
+  host: () => (boot?.browserNow ? noticeHost(boot.browserNow) : null),
+  send: (m) => link.send(m as never), log: (s) => console.log('samara: ' + s),
+});
+const link: CompanionLink = new CompanionLink({
+  port: PORT, stateDir: STATE_DIR, role: 'samara', hello: () => brainNotices.hello(),
   onMessage: (m) => {
     const b = boot?.browserNow;
+    if (brainNotices.got(m)) return;
     // N2: the Mac's Samara introduces itself through the hub; from then on the two talk straight (directsync.ts).
     if (m.t === 'bsync.pair') { direct.pair(m, (r) => link.send(r as never)); return; }
     if (typeof m.t === 'string' && m.t.startsWith('bsync.')) { void b?.sync?.got(m as never).catch((e: Error) => console.error('samara: sync: ' + e.message)); return; }
@@ -204,8 +211,9 @@ const link = new CompanionLink({
       }
     }
   },
-  onConnected: (up) => { if (!up) boot?.browserNow.claudeNews(null); },
+  onConnected: (up) => { brainNotices.linked(up); if (!up) boot?.browserNow.claudeNews(null); },
 });
+brainNotices.watch();
 
 app.setAppUserModelId('Samara');
 app.on('browser-window-created', (_e, w) => {

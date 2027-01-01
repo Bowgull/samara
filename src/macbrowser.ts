@@ -30,12 +30,16 @@ import { homeGate, myTailnetAddr } from './homeroute.ts';
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { DirectClient, DIRECT_PORT } from './directsync.ts';
-import { macAppName, macHome } from './dirs.ts';
+import { macAppName, macCompanionState, macHome } from './dirs.ts';
+import { CompanionLink } from './companion.ts';
+import { BrainNotices, noticeHost } from './brainnotices.ts';
 
 const HERE = import.meta.dirname;
 // His existing folders and the app's old name on a Mac that had the old Samara (dirs.ts: his Keychain item).
 const LISTENER = macHome();
 const SYNC_PORT = 47832;   // the brain's hook port on the PC
+/** The companion's brain on this Mac (the same port as on the PC). */
+const BRAIN_PORT = Number(process.env.SAMARA_PORT ?? 47831);
 /** Sheet 21: the front desk on this Mac asks here for a drawn card (frontdesk.ts MAC_CARD_PORT). */
 const CARD_PORT = 47843;
 
@@ -286,6 +290,30 @@ app.whenReady().then(async () => {
   // N2: paired before, the PC's Samara is dialled straight away (the companion may be off). Refused until it is paired.
   if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(shadow)) direct.start(shadow);
   app.on('before-quit', () => direct.close());
+
+  // ---- the companion's brain on this Mac (2026-11-30): its pet and bubble are retired, so what needs him (a Claude
+  // session's OK, a reminder, a timer, a call) is one of Samara's notices (brainnotices.ts), as on the PC.
+  const brainNotices: BrainNotices = new BrainNotices({ host: () => noticeHost(browser), send: (m) => brain.send(m), log });
+  const brain: CompanionLink = new CompanionLink({
+    port: BRAIN_PORT, stateDir: macCompanionState(), role: 'samara', hello: () => brainNotices.hello(),
+    onMessage: (m) => {
+      if (brainNotices.got(m)) return;
+      // A notice's link key (Join call) or anything else of the brain's that opens a page: a full tab, Samara in front.
+      if (m.t === 'browser.open' && typeof m.url === 'string' && /^https?:\/\//i.test(m.url)) { browser.openForward(m.url); app.focus({ steal: true }); return; }
+      if (m.t === 'browser') browser.open();
+    },
+    onConnected: (up) => brainNotices.linked(up),
+  });
+  brain.start();
+  brainNotices.watch();
+  app.on('before-quit', () => { brainNotices.stop(); brain.stop(); });
+
+  // The Dock menu (2026-11-30): New note, Timer and the Music player, Samara's own, the same as the PC's taskbar list.
+  app.dock?.setMenu(Menu.buildFromTemplate([
+    { label: 'New note', click: () => boot?.notes?.quick() },
+    { label: 'Timer', click: () => boot?.timers?.setup() },
+    { label: 'Music player', click: () => boot?.music?.open() },
+  ]));
 
   // A Mac app stays open with no windows; clicking it in the Dock brings the browser back.
   app.on('activate', () => browser?.open());
