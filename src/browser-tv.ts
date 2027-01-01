@@ -437,10 +437,11 @@ export const TvPart = {
     if (first) w.once('show', () => setTimeout(() => this.details.open(), 1200));
     // The tab list is made ready a few seconds after the window shows (measured 2026-10-20: built on his first hover it
     // took 0.2 s, and 0.5 s on a slow machine), so the first open is as quick as every other.
+    // His pick (2026-11-30, the 8 GB Mac out of memory): only the tab list and the panels' layer are made ahead. The tab
+    // peek, the Claude panel, the address suggestions and the notices are each a page process of their own, so they are
+    // made the first time they are needed (about half a second slower that once, then as quick as ever).
     w.once('ready-to-show', () => {
-      // The rail first (Phase R: it must be drawn before he can reach for it), the other layers once start has settled.
       setTimeout(() => { if (w.isDestroyed() || p.win !== w) return; const was = this.pane; this.pane = p; this.trayView(); this.pane = was; }, 400);
-      setTimeout(() => { if (w.isDestroyed() || p.win !== w) return; const was = this.pane; this.pane = p; this.tabPeekView(); this.runeView(); this.sugView(); this.noticeView(); this.pane = was; }, 3000);
     });
     // The panels' layer sooner: the ⋯ menu is often the first thing he clicks. Until it has loaded, the band opens its
     // panels the old way (on a picture of the page).

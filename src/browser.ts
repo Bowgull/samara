@@ -26,6 +26,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { execFile, spawn } from 'node:child_process';
 import { connect as netConnect } from 'node:net';
 import os from 'node:os';
+import { macShort } from './memshort.ts';
 import path from 'node:path';
 import { SAFE_WEB_PREFERENCES, denyPermissions, lockDown } from './safety.ts';
 import { servePages, type PageServer } from './pageserver.ts';
@@ -510,7 +511,9 @@ export const TRAY_SLIDE_MS = 260;
 export const TRAY_W = { s: 300, m: 320, l: 340 } as const;
 /** A tab not looked at for this long, and not playing sound, goes to sleep. */
 // 2 hours (2026-10-12: fewer reloads when going back to a tab). Was 30 minutes. This PC has 16 GB.
-export const SLEEP_AFTER_MS = 8 * 60 * 60_000;
+// His pick (2026-11-30): a Mac with 8 GB or less (the MacBook) sleeps a tab unseen for 2 hours. The PC keeps 8 hours.
+export const SMALL_MAC = process.platform === 'darwin' && os.totalmem() <= 8.5 * 1024 ** 3;
+export const SLEEP_AFTER_MS = (SMALL_MAC ? 2 : 8) * 60 * 60_000;
 /** A tab out of sight this long is frozen (Chromium's own freezing: no timers, no work, memory the system can reuse). */
 export const FREEZE_AFTER_MS = 5 * 60_000;
 /** The page's main video (the biggest one) and where it is, or null: read before a tab freezes or sleeps. */
@@ -558,12 +561,14 @@ export const SLEEP_MIN_MS = 10 * 60_000;
 /** Sheet 100 v4: a mockup tab not looked at for this long closes by itself (it stays in the Mockups tab). */
 export const MOCK_TUCK_MS = 3 * 86_400_000;
 /**
- * Is the computer short on memory? On the Mac, its own pressure level (1 normal, 2 warning, 4 critical); on Windows,
- * under 12% of memory free. A failed read counts as fine.
+ * Is the computer short on memory? On the Mac, its own pressure level (1 normal, 2 warning, 4 critical), or more than
+ * SWAP_SHORT_MB of swap in use; on Windows, under 12% of memory free. A failed read counts as fine.
+ * 2026-11-30 (measured on the 8 GB MacBook): with 3 GB of swap in use the level still read 1, "58% free", so the level
+ * alone never let a tab sleep there. Swap in use is what shows it.
  */
 export function memoryShort(): Promise<boolean> {
   if (process.platform === 'darwin') {
-    return new Promise((res) => execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 }, (e, out) => res(!e && Number(String(out).trim()) >= 2)));
+    return new Promise((res) => execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level', 'vm.swapusage'], { timeout: 2000 }, (e, out) => res(!e && macShort(String(out)))));
   }
   return Promise.resolve(os.freemem() / os.totalmem() < 0.12);
 }

@@ -25,7 +25,13 @@ export const NoticesPart = {
     lockDown(v.webContents);
     v.setBackgroundColor('#00000000');
     v.setVisible(false);
-    v.webContents.on('did-finish-load', () => { if (this.noticeNow && this.noticePane === P && v.getVisible()) v.webContents.send('notice:show', { ...this.noticeNow, fresh: true, sound: false }); });
+    // Made on first use (2026-11-30), so the first notice can arrive before the page has loaded: it is shown then, with
+    // its sound if it needs him (it never played). A reload after a crash shows it again quietly.
+    let first = true;
+    v.webContents.on('did-finish-load', () => {
+      const sound = first && this.noticeNow?.notice.kind === 'need'; first = false;
+      if (this.noticeNow && this.noticePane === P && v.getVisible()) v.webContents.send('notice:show', { ...this.noticeNow, fresh: true, sound });
+    });
     void v.webContents.loadURL(`${this.o.origin}/notice.html`).catch(() => { /* its window closed while it loaded */ });
     P.noticeV = v;
     return v;
