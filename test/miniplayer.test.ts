@@ -130,7 +130,7 @@ test('the player page: its own preload doors only, and no like key anywhere', ()
 
 // 2026-10-22 (his report: "the purple ball at the bottom near the speaker but the bar is half full"): the knob and the
 // fill come from ONE sum, at every volume; no volume yet is an empty groove with the knob at its start.
-import { sliderAt, readDevice } from '../pages/playerstate.js';
+import { sliderAt, readDevice, idleDelay } from '../pages/playerstate.js';
 import { readDevices } from '../src/playercmd.ts';
 test('volume: the knob sits on the end of the fill at 0, 50 and 100, and everywhere between', () => {
   const W = 81;                                            // the free player's groove, art pixels
@@ -151,4 +151,10 @@ test('Spotify Connect on the page: the device chip, the device list', () => {
   assert.equal(readDevice({ name: '' }), null);
   assert.deepEqual(readDevices({ devices: [{ id: 'a1', name: 'iPhone', kind: 'phone', active: true }, { id: 'no good', name: 'x' }], error: 5 }),
     { devices: [{ id: 'a1', name: 'iPhone', kind: 'phone', active: true }], error: null });
+});
+test('idle wait: a moment when pinned, longer when not', () => {
+  assert.equal(idleDelay({ pinned: true, lyrics: false }), 1500);
+  assert.equal(idleDelay({ pinned: true, lyrics: true }), 1500, 'pinned wins over lyrics');
+  assert.equal(idleDelay({ pinned: false, lyrics: true }), 3000);
+  assert.equal(idleDelay({ pinned: false, lyrics: false }), 20000);
 });

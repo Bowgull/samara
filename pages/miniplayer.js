@@ -15,7 +15,7 @@ import * as S from './player/scenes.js';
 import * as SW from './player/scenes-wide.js';
 import { layout } from './player/sizes.js';
 import { warm, paintCoat, paintRing } from './player/coat.js';
-import { Timeline, fmtTime, marqueeOffset, barLevels, Peaks, pictureName, sliderAt } from './playerstate.js';
+import { Timeline, fmtTime, marqueeOffset, barLevels, Peaks, pictureName, sliderAt, idleDelay } from './playerstate.js';
 
 const api = window.player;
 // Sheet 127 (2026-12-30): any size he drags it to. Only where the window can be dragged by its edges (Samara Player on the
@@ -369,13 +369,13 @@ function volume(f, phase) {
 }
 
 // ---------------------------------------------------------------- idle (sheet 117 v3, 2026-11-01, his picks)
-// No mouse on the player for 20 s (3 s with lyrics on) and it goes idle: the picture takes the whole inside of the
+// No mouse on the player for a while (idleDelay: short when pinned) and it goes idle: the picture takes the whole inside of the
 // window and the keys fade. A scene is shown WIDE (scenes-wide.js, 68 x 32 at 6x = exactly the inside, nothing cut
 // off); an album cover is shown whole, as tall as the window, with a soft blurred copy of its own colours behind it.
 // Kept on: the song and artist, where it plays, the bars, the time and a hairline seek. With lyrics on, the picture
 // dims and the timed lines sit over it, the line playing now on its own dark plate. The mouse coming back wakes it.
 // Only the free full player goes idle (not the shade strip, a family strip or a column).
-const IDLE_MS = 20000, IDLE_LYR_MS = 3000, IW = 408, IHT = 192, IN = 8;
+const IW = 408, IHT = 192, IN = 8;
 const I = {};
 let idle = false, idleT = 0, mouseIn = false;
 let lyr = { key: '', lines: null, instrumental: false, timed: true, failed: false, done: true }, lyrShown = -2;
@@ -440,7 +440,7 @@ function setIdle(on) {
 function armIdle() {
   clearTimeout(idleT);
   if (mouseIn) return;
-  idleT = setTimeout(() => setIdle(true), ui.lyrics ? IDLE_LYR_MS : IDLE_MS);
+  idleT = setTimeout(() => setIdle(true), idleDelay(ui));
 }
 // The mouse wakes it, unless it is pinned: then resting on it a moment shows the soft keys (back, pause, next, pin)
 let keysT = 0;
@@ -956,12 +956,14 @@ api.onUi((u) => {
   if (!u || typeof u !== 'object') return;
   const modeChanged = u.picture !== ui.picture || u.bars !== ui.bars || u.menu !== ui.menu || u.lyrics !== ui.lyrics || u.idle !== ui.idle, shadeChanged = u.shade !== ui.shade;
   const unpinned = ui.pinned && u.pinned === false;
+  const pinChanged = typeof u.pinned === 'boolean' && u.pinned !== ui.pinned;
   // WebKit leaves some parts unpainted when only the page's zoom changes: everything is laid out afresh
   if (FREE && u.big !== ui.big) for (const ms of [0, 60, 250]) setTimeout(() => { root.style.display = 'none'; void root.offsetHeight; root.style.display = ''; }, ms);
   ui = { ...ui, ...u };
   F.pin.draw('pin', ui.pinned); Sh.pin.draw('pin', ui.pinned);
   // unpinned while idle: the full player comes back (his rule); it goes idle again the usual way once the mouse leaves
-  if (unpinned && idle) { I.keys?.classList.remove('show'); setIdle(false); armIdle(); }
+  if (unpinned && idle) { I.keys?.classList.remove('show'); setIdle(false); }
+  if (pinChanged) armIdle();   // a wait already running has the other state's length
   F.fade.set(ui.opacity);
   if (modeChanged) paintMode();
   if (shadeChanged) { marqueeT0 = performance.now(); fit(); }

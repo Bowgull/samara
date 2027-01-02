@@ -197,3 +197,14 @@ export class Peaks {
     return this.p.slice();
   }
 }
+
+const IDLE_MS = 20000, IDLE_LYRICS_MS = 3000, IDLE_PINNED_MS = 1500;
+/**
+ * How long the player waits without the mouse before it goes idle. Pinned is for looking at, so it is the shortest,
+ * with or without lyrics.
+ * @param {{ pinned?: boolean, lyrics?: boolean }} ui
+ */
+export function idleDelay({ pinned, lyrics }) {
+  if (pinned) return IDLE_PINNED_MS;
+  return lyrics ? IDLE_LYRICS_MS : IDLE_MS;
+}
