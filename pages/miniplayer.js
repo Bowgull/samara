@@ -440,7 +440,8 @@ function setIdle(on) {
 function armIdle() {
   clearTimeout(idleT);
   if (mouseIn) return;
-  idleT = setTimeout(() => setIdle(true), idleDelay(ui));
+  // a slider still held, the mouse off the player: wait again
+  idleT = setTimeout(() => (sliding ? armIdle() : setIdle(true)), idleDelay(ui));
 }
 // The mouse wakes it, unless it is pinned: then resting on it a moment shows the soft keys (back, pause, next, pin)
 let keysT = 0;
@@ -449,9 +450,14 @@ const mouseOn = () => {
   if (idle && ui.pinned) { clearTimeout(keysT); keysT = setTimeout(() => I.keys?.classList.add('show'), 450); return; }
   setIdle(false);
 };
-document.documentElement.addEventListener('mouseenter', mouseOn);
-document.documentElement.addEventListener('mouseleave', () => { mouseIn = false; clearTimeout(keysT); I.keys?.classList.remove('show'); armIdle(); });
-document.addEventListener('pointermove', () => { if (!mouseIn) mouseOn(); });
+const mouseOff = () => { mouseIn = false; clearTimeout(keysT); I.keys?.classList.remove('show'); armIdle(); };
+// Samara Player's window says when the mouse is on it (MouseWatch.swift), as its page is never told it left
+if (api.onMouse) api.onMouse((inside) => (inside ? mouseOn() : mouseOff()));
+else {
+  document.documentElement.addEventListener('mouseenter', mouseOn);
+  document.documentElement.addEventListener('mouseleave', mouseOff);
+  document.addEventListener('pointermove', () => { if (!mouseIn) mouseOn(); });
+}
 /** The soft keys over the idle picture while pinned: round, dark, the player's own pixel glyphs; the pin lit. */
 function idleKeys() {
   const row = el('div', 'ikeys');

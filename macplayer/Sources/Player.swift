@@ -62,7 +62,7 @@ private let bridgeJS = """
   document.addEventListener('DOMContentLoaded', () => post('page:loaded'), { once: true });
   window.player = Object.freeze({
     onMedia: on('player:media'), onUi: on('player:ui'), onAwake: on('player:awake'), onNote: on('player:note'), onLyrics: on('player:lyrics'),
-    onRoom: on('player:room'), roomed: (n) => post('player:roomed', num(n)),
+    onMouse: on('player:mouse'), onRoom: on('player:room'), roomed: (n) => post('player:roomed', num(n)),
     ready: () => post('player:ready'),
     cmd: (op, value) => post('player:cmd', typeof value === 'number' ? { op: String(op), value } : { op: String(op) }),
     menu: (r) => post('player:menu', r && typeof r === 'object' ? { x: num(r.x), y: num(r.y), width: num(r.width), height: num(r.height) } : null),
@@ -245,7 +245,8 @@ final class PlayerPanel: NSPanel {
         p.view.frame = NSRect(origin: .zero, size: size)
         p.view.pageZoom = zoom
         p.view.autoresizingMask = [.width, .height]
-        let holder = NSView(frame: p.view.frame)     // the page sits in it, with room for its stand-in (startPull)
+        let holder = MouseWatch(frame: p.view.frame)     // the page sits in it, with room for its stand-in (startPull)
+        holder.changed = { [weak p] inside in p?.send("player:mouse", inside) }
         holder.addSubview(p.view)
         w.contentView = holder
         window = w; page = p

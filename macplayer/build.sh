@@ -8,7 +8,7 @@ set -e
 cd "$(dirname "$0")"
 OUT=.build
 mkdir -p "$OUT"
-LOGIC="Sources/Logic.swift Sources/Lyrics.swift Sources/Spotify.swift"
+LOGIC="Sources/Logic.swift Sources/Lyrics.swift Sources/Spotify.swift Sources/MouseWatch.swift"
 
 swiftc -O -o "$OUT/selftest" $LOGIC Tests/main.swift
 "$OUT/selftest"

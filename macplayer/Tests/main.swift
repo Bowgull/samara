@@ -1,5 +1,6 @@
 // Samara Player's self-test: the same cases as Samara's own tests (test/lyrics.test.ts, connect.test.ts,
 // miniplayer.test.ts) for the rules ported to Swift. Run by build.sh before every build; any failure stops the build.
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -152,6 +153,19 @@ wait {
 check(form(["b": "a b+c&d=e/", "a": "x"]) == "a=x&b=a%20b%2Bc%26d%3De%2F", "form values are fully encoded")
 check(signInPageRules.contains("form-action 'self' https://accounts.spotify.com"), "the sign-in page's button may go on to Spotify")
 check(isDeviceId("abc-_9") && !isDeviceId("a b") && !isDeviceId(""), "device ids")
+
+// ---------------------------------------------------------------- the mouse on and off the player
+let watch = MouseWatch(frame: NSRect(x: 0, y: 0, width: 394, height: 206))
+var mouseSaid: [Bool] = []
+watch.changed = { mouseSaid.append($0) }
+watch.updateTrackingAreas(); watch.updateTrackingAreas()
+check(watch.trackingAreas.count == 1, "one watch on the player, however often it is laid out")
+check(watch.trackingAreas.first?.options.isSuperset(of: [.activeAlways, .mouseEnteredAndExited]) == true, "it watches though the player is never the active window")
+func crossing(_ t: NSEvent.EventType) -> NSEvent {
+    NSEvent.enterExitEvent(with: t, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+}
+watch.mouseEntered(with: crossing(.mouseEntered)); watch.mouseExited(with: crossing(.mouseExited))
+check(mouseSaid == [true, false], "it says the mouse came, then left")
 
 print(failed == 0 ? "selftest: all \(passed) passed" : "selftest: \(failed) failed, \(passed) passed")
 exit(failed == 0 ? 0 : 1)
